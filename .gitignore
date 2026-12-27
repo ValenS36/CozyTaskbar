@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+*.user
+.superpowers/
+data/cozyhouse.db
+data/cozyhouse.db-wal
+data/cozyhouse.db-shm
+*.log
