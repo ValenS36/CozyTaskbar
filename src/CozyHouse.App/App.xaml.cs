@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using CozyHouse.App.Overlay;
 using CozyHouse.App.Rendering;
 using CozyHouse.Core.Domain;
@@ -19,6 +21,12 @@ public partial class App : WpfApplication
     private OverlayWindow? _overlayWindow;
     private TrayIconController? _trayController;
     private bool _cleanedUp;
+
+    static App()
+    {
+        // Avoid loading Direct3D/GPU shader compiler DLLs for a small pixel-art overlay.
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
