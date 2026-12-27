@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using CozyHouse.App.Overlay;
 using CozyHouse.App.Rendering;
@@ -103,8 +104,14 @@ public partial class App : WpfApplication
         if (!_cleanedUp)
         {
             _cleanedUp = true;
-            PersistStateSafe();
-            DisposeResources();
+            try
+            {
+                PersistStateSafe();
+            }
+            finally
+            {
+                DisposeResources();
+            }
         }
 
         base.OnExit(e);
@@ -112,7 +119,14 @@ public partial class App : WpfApplication
 
     private void PersistStateSafe()
     {
-        _overlayWindow?.SaveState();
+        try
+        {
+            _overlayWindow?.SaveState();
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"Failed to persist state during shutdown: {ex.Message}");
+        }
     }
 
     private void DisposeResources()

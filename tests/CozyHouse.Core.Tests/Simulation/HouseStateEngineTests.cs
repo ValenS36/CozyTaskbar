@@ -115,6 +115,9 @@ public class HouseStateEngineTests
                 Assert.Equal(expectedLabel, hotspot.Label);
                 Assert.Equal(roomId, hotspot.Room);
                 Assert.False(string.IsNullOrWhiteSpace(hotspot.PlaceholderMessage));
+                Assert.True(
+                    hotspot.PlaceholderMessage.Length <= 34,
+                    $"{hotspot.Id} PlaceholderMessage length {hotspot.PlaceholderMessage.Length} exceeds 34 chars: '{hotspot.PlaceholderMessage}'.");
                 Assert.True(hotspot.Bounds.Width > 0 && hotspot.Bounds.Height > 0);
                 Assert.True(hotspot.Bounds.X >= 8, $"{hotspot.Id} X={hotspot.Bounds.X} < 8");
                 Assert.True(hotspot.Bounds.X + hotspot.Bounds.Width <= 332, $"{hotspot.Id} right edge > 332");

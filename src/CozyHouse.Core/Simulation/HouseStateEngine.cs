@@ -179,13 +179,13 @@ public sealed class HouseStateEngine
                         "Kompor",
                         RoomId.Kitchen,
                         new VirtualRect(48, 56, 52, 34),
-                        "Kompor menyala hangat saat jam memasak."),
+                        "Kompor siap untuk memasak."),
                     new FurnitureHotspot(
                         "dining_table",
                         "Meja Makan",
                         RoomId.Kitchen,
                         new VirtualRect(190, 60, 86, 30),
-                        "Meja makan siap untuk makan santai dan catatan harian.")
+                        "Meja makan siap dipakai.")
                 ])),
             new RoomDefinition(
                 RoomId.Living,
@@ -200,13 +200,13 @@ public sealed class HouseStateEngine
                         "Sofa",
                         RoomId.Living,
                         new VirtualRect(56, 60, 88, 30),
-                        "Sofa empuk untuk bersantai di Ruang Utama."),
+                        "Sofa santai ruang utama."),
                     new FurnitureHotspot(
                         "note_board",
                         "Papan Notes",
                         RoomId.Living,
                         new VirtualRect(204, 34, 64, 36),
-                        "Papan notes siap untuk catatan cepat di milestone berikutnya.")
+                        "Papan Notes (hadir di M2)")
                 ])),
             new RoomDefinition(
                 RoomId.Bedroom,
@@ -221,25 +221,25 @@ public sealed class HouseStateEngine
                         "Lemari Buku",
                         RoomId.Bedroom,
                         new VirtualRect(28, 34, 42, 56),
-                        "Lemari buku siap untuk rak proyek di milestone berikutnya."),
+                        "Lemari Buku (hadir di M2)"),
                     new FurnitureHotspot(
                         "wall_clock",
                         "Jam Dinding",
                         RoomId.Bedroom,
                         new VirtualRect(148, 26, 20, 20),
-                        "Jam dinding mengikuti waktu lokal komputer secara offline."),
+                        "Jam Dinding (hadir di M2)"),
                     new FurnitureHotspot(
                         "study_desk",
                         "Meja Belajar",
                         RoomId.Bedroom,
                         new VirtualRect(126, 56, 62, 34),
-                        "Meja belajar siap untuk mode fokus dan Pomodoro."),
+                        "Meja Belajar (hadir di M2)"),
                     new FurnitureHotspot(
                         "bed",
                         "Kasur",
                         RoomId.Bedroom,
                         new VirtualRect(232, 62, 78, 28),
-                        "Kasur hangat tempat penghuni beristirahat saat malam.")
+                        "Kasur nyaman untuk tidur.")
                 ])),
             new RoomDefinition(
                 RoomId.Garden,
@@ -254,7 +254,7 @@ public sealed class HouseStateEngine
                         "Tanaman",
                         RoomId.Garden,
                         new VirtualRect(54, 56, 92, 34),
-                        "Tanaman taman dirawat setiap hari oleh penghuni.")
+                        "Tanaman segar di taman.")
                 ]))
         ]);
 }
