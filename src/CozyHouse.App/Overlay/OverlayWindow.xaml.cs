@@ -1,0 +1,544 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using CozyHouse.App.Rendering;
+using CozyHouse.Core.Domain;
+using CozyHouse.Core.Persistence;
+using CozyHouse.Core.Simulation;
+using SkiaSharp;
+using Button = System.Windows.Controls.Button;
+using Color = System.Windows.Media.Color;
+using DomainHitTestResult = CozyHouse.Core.Domain.HitTestResult;
+using MouseButton = System.Windows.Input.MouseButton;
+using MouseButtonEventArgs = System.Windows.Input.MouseButtonEventArgs;
+using MouseButtonState = System.Windows.Input.MouseButtonState;
+using Point = System.Windows.Point;
+using SolidColorBrush = System.Windows.Media.SolidColorBrush;
+using Thickness = System.Windows.Thickness;
+
+namespace CozyHouse.App.Overlay;
+
+/// <summary>
+/// Frameless, transparent, click-through overlay window hosting the 340x110 pixel canvas
+/// and compact dark-walnut HUD bar directly above the Windows taskbar.
+/// </summary>
+public partial class OverlayWindow : Window
+{
+    public const double HudHeight = 28;
+
+    private const double SpeechBubbleDurationSeconds = 3.5;
+    private const double MaxFrameDeltaSeconds = 0.1;
+    private const string CharacterGreetingMessage = "Halo! Senang bertemu lagi.";
+
+    private static readonly SolidColorBrush ActiveTabBackgroundBrush = CreateFrozenBrush(0x4E, 0x30, 0x22);
+    private static readonly SolidColorBrush InactiveTabBackgroundBrush = CreateFrozenBrush(0x3B, 0x24, 0x1B);
+    private static readonly SolidColorBrush OutlineBorderBrush = CreateFrozenBrush(0x1E, 0x13, 0x10);
+    private static readonly SolidColorBrush CreamTextBrush = CreateFrozenBrush(0xF2, 0xDE, 0xC4);
+    private static readonly SolidColorBrush ActiveAccentBrush = CreateFrozenBrush(0xF2, 0xC9, 0x6B);
+
+    private readonly HouseStateEngine _engine;
+    private readonly HouseSceneRenderer _renderer;
+    private readonly SettingsRepository _settingsRepository;
+    private readonly CharacterStateRepository _characterStateRepository;
+    private readonly DispatcherTimer _timer;
+    private readonly Stopwatch _interactionStopwatch = Stopwatch.StartNew();
+
+    private OverlaySettings _settings;
+    private int _currentScale;
+    private int _currentTargetFps = -1;
+    private long _lastTickTimestamp;
+    private bool _isHidden;
+    private bool _isClosed;
+    private bool _allowClose;
+    private RoomId _lastObservedCharacterRoom;
+    private string? _speechBubbleText;
+    private double _speechBubbleRemainingSeconds;
+
+    public OverlayWindow(
+        HouseStateEngine engine,
+        HouseSceneRenderer renderer,
+        SettingsRepository settingsRepository,
+        CharacterStateRepository characterStateRepository,
+        OverlaySettings initialSettings)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(renderer);
+        ArgumentNullException.ThrowIfNull(settingsRepository);
+        ArgumentNullException.ThrowIfNull(characterStateRepository);
+        ArgumentNullException.ThrowIfNull(initialSettings);
+
+        InitializeComponent();
+
+        _engine = engine;
+        _renderer = renderer;
+        _settingsRepository = settingsRepository;
+        _characterStateRepository = characterStateRepository;
+        _settings = initialSettings;
+        _currentScale = ScreenBoundsClamp.NormalizeScale(initialSettings.Scale);
+        _lastObservedCharacterRoom = _engine.CharacterRoom;
+
+        _timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher);
+        _timer.Tick += OnRenderTimerTick;
+
+        ApplyWindowDimensionsAndHudLayout(_currentScale);
+        ScreenPoint startPos = ResolveInitialPosition(initialSettings);
+        Left = startPos.X;
+        Top = startPos.Y;
+        _settings = _settings with
+        {
+            WindowX = startPos.X,
+            WindowY = startPos.Y,
+            Scale = _currentScale,
+            StartRoom = _engine.ActiveViewedRoom
+        };
+
+        UpdateRoomTabsUi();
+        RenderCurrentFrame();
+
+        Loaded += OnWindowLoaded;
+        Closed += OnWindowClosed;
+    }
+
+    public event EventHandler<int>? ScaleChanged;
+    public event EventHandler<bool>? HiddenStateChanged;
+
+    public bool IsHidden => _isHidden;
+    public int CurrentScale => _currentScale;
+
+    public void SetScale(int scale)
+    {
+        int normalized = ScreenBoundsClamp.NormalizeScale(scale);
+        _currentScale = normalized;
+
+        ApplyWindowDimensionsAndHudLayout(normalized);
+        ScreenPoint clamped = ScreenBoundsClamp.ClampToWorkArea(
+            new ScreenPoint(Left, Top),
+            GetPrimaryWorkArea(),
+            _currentScale,
+            HudHeight);
+        Left = clamped.X;
+        Top = clamped.Y;
+
+        _settings = _settings with
+        {
+            WindowX = clamped.X,
+            WindowY = clamped.Y,
+            Scale = _currentScale
+        };
+        _settingsRepository.Save(_settings);
+
+        RegisterInteraction();
+        RenderCurrentFrame();
+        ScaleChanged?.Invoke(this, _currentScale);
+    }
+
+    public void ResetPosition()
+    {
+        ScreenPoint pos = ScreenBoundsClamp.GetDefaultAboveTaskbarPosition(
+            GetPrimaryWorkArea(),
+            _currentScale,
+            HudHeight);
+        Left = pos.X;
+        Top = pos.Y;
+
+        _settings = _settings with
+        {
+            WindowX = pos.X,
+            WindowY = pos.Y,
+            HasSavedPosition = false,
+            Scale = _currentScale
+        };
+        _settingsRepository.Save(_settings);
+
+        if (_isHidden)
+        {
+            SetHiddenState(false);
+        }
+        else
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
+
+    public void ToggleHiddenState() => SetHiddenState(!_isHidden);
+
+    public void SetHiddenState(bool hidden)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (_isHidden == hidden)
+        {
+            if (!hidden && !IsVisible)
+            {
+                Show();
+                Activate();
+            }
+
+            return;
+        }
+
+        _isHidden = hidden;
+        if (hidden)
+        {
+            _timer.Stop();
+            _currentTargetFps = 0;
+            Hide();
+        }
+        else
+        {
+            _lastTickTimestamp = Stopwatch.GetTimestamp();
+            RegisterInteraction();
+            UpdateRoomTabsUi();
+            Show();
+            Activate();
+            RenderCurrentFrame();
+            UpdateTimerInterval();
+            _timer.Start();
+        }
+
+        HiddenStateChanged?.Invoke(this, hidden);
+    }
+
+    public void AllowClose() => _allowClose = true;
+
+    public void SaveState()
+    {
+        PersistCurrentSettings();
+        CharacterState snapshot = _engine.CaptureCharacterState(_settings.ActiveCharacterId);
+        _characterStateRepository.Save(snapshot);
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            e.Cancel = true;
+            SetHiddenState(true);
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
+    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _isHidden)
+        {
+            return;
+        }
+
+        _lastTickTimestamp = Stopwatch.GetTimestamp();
+        RegisterInteraction();
+        UpdateTimerInterval();
+        _timer.Start();
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        _isClosed = true;
+        Loaded -= OnWindowLoaded;
+        Closed -= OnWindowClosed;
+        _timer.Stop();
+        _timer.Tick -= OnRenderTimerTick;
+    }
+
+    private void OnRenderTimerTick(object? sender, EventArgs e)
+    {
+        if (_isClosed || _isHidden)
+        {
+            _timer.Stop();
+            return;
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        double rawDelta = (now - _lastTickTimestamp) / (double)Stopwatch.Frequency;
+        _lastTickTimestamp = now;
+        double deltaSeconds = Math.Clamp(rawDelta, 0.0, MaxFrameDeltaSeconds);
+
+        if (_speechBubbleRemainingSeconds > 0)
+        {
+            _speechBubbleRemainingSeconds -= deltaSeconds;
+            if (_speechBubbleRemainingSeconds <= 0)
+            {
+                _speechBubbleRemainingSeconds = 0;
+                _speechBubbleText = null;
+            }
+        }
+
+        _engine.Tick((float)deltaSeconds);
+
+        if (_engine.CharacterRoom != _lastObservedCharacterRoom)
+        {
+            _lastObservedCharacterRoom = _engine.CharacterRoom;
+            UpdateRoomTabsUi();
+        }
+
+        RenderCurrentFrame();
+        UpdateTimerInterval();
+    }
+
+    private void RenderCurrentFrame()
+    {
+        SKBitmap frame = _renderer.RenderFrame(_engine, _speechBubbleText);
+        CanvasControl.Present(frame, _currentScale);
+    }
+
+    private void RegisterInteraction()
+    {
+        _interactionStopwatch.Restart();
+        if (!_isHidden && !_isClosed)
+        {
+            UpdateTimerInterval();
+        }
+    }
+
+    private void UpdateTimerInterval()
+    {
+        int targetFps = HouseStateEngine.GetTargetFps(_isHidden, _interactionStopwatch.Elapsed.TotalSeconds);
+        if (targetFps == _currentTargetFps)
+        {
+            return;
+        }
+
+        _currentTargetFps = targetFps;
+        if (targetFps <= 0)
+        {
+            _timer.Stop();
+            return;
+        }
+
+        long ticks = Math.Max(1L, (long)Math.Round(TimeSpan.TicksPerSecond / (double)targetFps));
+        _timer.Interval = TimeSpan.FromTicks(ticks);
+    }
+
+    private void ApplyWindowDimensionsAndHudLayout(int scale)
+    {
+        var (canvasWidth, canvasHeight) = ScreenBoundsClamp.GetWindowSize(scale);
+        Width = canvasWidth;
+        Height = canvasHeight + HudHeight;
+
+        bool isCompact = scale == 1;
+        double tabFontSize = isCompact ? 9.0 : 10.5;
+        Thickness tabPadding = isCompact ? new Thickness(4, 1, 4, 1) : new Thickness(7, 2, 7, 2);
+        Thickness tabMargin = isCompact ? new Thickness(0, 0, 1, 0) : new Thickness(0, 0, 2, 0);
+        double iconWidth = isCompact ? 17 : 22;
+        double iconHeight = 20;
+
+        ApplyTabLayout(KitchenTabButton, tabFontSize, tabPadding, tabMargin);
+        ApplyTabLayout(LivingTabButton, tabFontSize, tabPadding, tabMargin);
+        ApplyTabLayout(BedroomTabButton, tabFontSize, tabPadding, tabMargin);
+        ApplyTabLayout(GardenTabButton, tabFontSize, tabPadding, new Thickness(0));
+
+        ApplyIconLayout(FocusButton, iconWidth, iconHeight);
+        ApplyIconLayout(ChatButton, iconWidth, iconHeight);
+        ApplyIconLayout(ShopButton, iconWidth, iconHeight);
+        ApplyIconLayout(DecorButton, iconWidth, iconHeight);
+        ApplyIconLayout(SettingsButton, iconWidth, iconHeight);
+        ApplyIconLayout(DragButton, iconWidth, iconHeight);
+        ApplyIconLayout(HideButton, iconWidth, iconHeight);
+
+        HudBar.Padding = isCompact ? new Thickness(2, 0, 2, 0) : new Thickness(4, 0, 4, 0);
+    }
+
+    private static void ApplyTabLayout(Button button, double fontSize, Thickness padding, Thickness margin)
+    {
+        button.FontSize = fontSize;
+        button.Padding = padding;
+        button.Margin = margin;
+    }
+
+    private static void ApplyIconLayout(Button button, double width, double height)
+    {
+        button.Width = width;
+        button.Height = height;
+    }
+
+    private void UpdateRoomTabsUi()
+    {
+        RoomId viewed = _engine.ActiveViewedRoom;
+        RoomId characterRoom = _engine.CharacterRoom;
+
+        ApplyTabVisualState(KitchenTabButton, KitchenDot, RoomId.Kitchen, viewed, characterRoom);
+        ApplyTabVisualState(LivingTabButton, LivingDot, RoomId.Living, viewed, characterRoom);
+        ApplyTabVisualState(BedroomTabButton, BedroomDot, RoomId.Bedroom, viewed, characterRoom);
+        ApplyTabVisualState(GardenTabButton, GardenDot, RoomId.Garden, viewed, characterRoom);
+    }
+
+    private static void ApplyTabVisualState(
+        Button button,
+        FrameworkElement dot,
+        RoomId tabRoom,
+        RoomId viewedRoom,
+        RoomId characterRoom)
+    {
+        bool isActive = tabRoom == viewedRoom;
+        button.Background = isActive ? ActiveTabBackgroundBrush : InactiveTabBackgroundBrush;
+        button.BorderBrush = isActive ? ActiveAccentBrush : OutlineBorderBrush;
+        button.Foreground = isActive ? ActiveAccentBrush : CreamTextBrush;
+        button.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal;
+
+        dot.Visibility = tabRoom == characterRoom && characterRoom != viewedRoom
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void SwitchRoom(RoomId room)
+    {
+        _engine.SwitchViewedRoom(room);
+        _settings = _settings with { StartRoom = room };
+        _speechBubbleText = null;
+        _speechBubbleRemainingSeconds = 0;
+
+        RegisterInteraction();
+        UpdateRoomTabsUi();
+        RenderCurrentFrame();
+    }
+
+    private void ShowSpeechBubble(string message)
+    {
+        _speechBubbleText = message;
+        _speechBubbleRemainingSeconds = SpeechBubbleDurationSeconds;
+        RegisterInteraction();
+        RenderCurrentFrame();
+    }
+
+    private void BeginDragMove()
+    {
+        RegisterInteraction();
+        try
+        {
+            DragMove();
+        }
+        catch (InvalidOperationException)
+        {
+            // OS drag loop may decline if the primary mouse button was already released.
+        }
+
+        ScreenPoint clamped = ScreenBoundsClamp.ClampToWorkArea(
+            new ScreenPoint(Left, Top),
+            GetPrimaryWorkArea(),
+            _currentScale,
+            HudHeight);
+        Left = clamped.X;
+        Top = clamped.Y;
+
+        _settings = _settings with
+        {
+            WindowX = clamped.X,
+            WindowY = clamped.Y,
+            HasSavedPosition = true,
+            Scale = _currentScale,
+            StartRoom = _engine.ActiveViewedRoom
+        };
+        _settingsRepository.Save(_settings);
+    }
+
+    private void PersistCurrentSettings()
+    {
+        _settings = _settings with
+        {
+            WindowX = Left,
+            WindowY = Top,
+            Scale = _currentScale,
+            StartRoom = _engine.ActiveViewedRoom
+        };
+        _settingsRepository.Save(_settings);
+    }
+
+    private ScreenPoint ResolveInitialPosition(OverlaySettings settings)
+    {
+        ScreenRect workArea = GetPrimaryWorkArea();
+        return settings.HasSavedPosition
+            ? ScreenBoundsClamp.ClampToWorkArea(
+                new ScreenPoint(settings.WindowX, settings.WindowY),
+                workArea,
+                _currentScale,
+                HudHeight)
+            : ScreenBoundsClamp.GetDefaultAboveTaskbarPosition(
+                workArea,
+                _currentScale,
+                HudHeight);
+    }
+
+    private static ScreenRect GetPrimaryWorkArea()
+    {
+        Rect area = SystemParameters.WorkArea;
+        return new ScreenRect(area.Left, area.Top, area.Width, area.Height);
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private void CanvasControl_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        Point clickPoint = e.GetPosition(CanvasControl);
+        DomainHitTestResult hit = _engine.HitTest(clickPoint.X, clickPoint.Y, _currentScale);
+        switch (hit.Kind)
+        {
+            case HitTargetKind.Character:
+                _engine.HandleCharacterClicked();
+                ShowSpeechBubble(CharacterGreetingMessage);
+                e.Handled = true;
+                break;
+
+            case HitTargetKind.Furniture:
+                if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
+                {
+                    ShowSpeechBubble(hit.PlaceholderMessage);
+                    e.Handled = true;
+                }
+                break;
+        }
+    }
+
+    private void HudBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState == MouseButtonState.Pressed)
+        {
+            e.Handled = true;
+            BeginDragMove();
+        }
+    }
+
+    private void DragButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
+        {
+            e.Handled = true;
+            BeginDragMove();
+        }
+    }
+
+    private void KitchenTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Kitchen);
+    private void LivingTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Living);
+    private void BedroomTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Bedroom);
+    private void GardenTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Garden);
+
+    private void FocusButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Mode Fokus hadir di M2.");
+    private void ChatButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Chat AI hadir di M3.");
+    private void ShopButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Toko dekorasi hadir di M4.");
+    private void DecorButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Mode Dekor hadir di M4.");
+    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Pengaturan hadir di M2.");
+    private void HideButton_Click(object sender, RoutedEventArgs e) => SetHiddenState(true);
+}
