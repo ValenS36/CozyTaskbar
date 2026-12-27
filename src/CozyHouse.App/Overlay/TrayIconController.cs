@@ -252,8 +252,14 @@ public sealed class TrayIconController : IDisposable
             case WmRButtonUp:
                 handled = true;
                 _toggleVisibilityItem.Header = _isHidden ? ShowMenuText : HideMenuText;
-                SetForegroundWindow(hwnd);
                 _contextMenu.IsOpen = true;
+                // Activate the popup's own HWND rather than the HWND_MESSAGE window so Esc and outside clicks dismiss reliably.
+                if (PresentationSource.FromVisual(_contextMenu) is HwndSource menuSource && menuSource.Handle != IntPtr.Zero)
+                {
+                    SetForegroundWindow(menuSource.Handle);
+                }
+
+                _contextMenu.Focus();
                 break;
         }
 
