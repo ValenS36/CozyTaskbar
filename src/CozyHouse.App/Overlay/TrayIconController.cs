@@ -20,7 +20,6 @@ public sealed class TrayIconController : IDisposable
     private const uint TrayCallbackMessage = WmApp + 1;
 
     private const int WmLButtonUp = 0x0202;
-    private const int WmLButtonDblClk = 0x0203;
     private const int WmRButtonUp = 0x0205;
 
     private const uint NimAdd = 0x00000000;
@@ -244,7 +243,6 @@ public sealed class TrayIconController : IDisposable
         switch (mouseMessage)
         {
             case WmLButtonUp:
-            case WmLButtonDblClk:
                 handled = true;
                 ToggleVisibilityRequested?.Invoke(this, EventArgs.Empty);
                 break;
