@@ -151,4 +151,24 @@ public class ProceduralAnimatorTests
 
         Assert.Equal(ProceduralAnimator.MaxActiveParticles, pose.Particles.Count);
     }
+
+    [Fact]
+    public void Update_DoesNotMutatePreviouslyCapturedPoseParticles()
+    {
+        var animator = new ProceduralAnimator();
+        var capturedPose = animator.Update(0.05f, CharacterFsmState.Sleep, true);
+        capturedPose = animator.Update(0.05f, CharacterFsmState.Study, true);
+
+        Assert.Equal(2, capturedPose.Particles.Count);
+        ParticleSnapshot[] expectedParticles = capturedPose.Particles.ToArray();
+
+        ProceduralPose laterPose = capturedPose;
+        for (int i = 0; i < 60; i++)
+        {
+            laterPose = animator.Update(0.1f, CharacterFsmState.Idle, true);
+        }
+
+        Assert.Empty(laterPose.Particles);
+        Assert.Equal(expectedParticles, capturedPose.Particles);
+    }
 }

@@ -24,8 +24,6 @@ public sealed class ProceduralAnimator
     private const float SquashDecayRate = 10.0f;
 
     private readonly ActiveParticle[] _particles = new ActiveParticle[MaxActiveParticles];
-    private readonly List<ParticleSnapshot> _particleSnapshots = new(MaxActiveParticles);
-    private readonly IReadOnlyList<ParticleSnapshot> _readOnlyParticles;
 
     private int _activeParticleCount;
     private float _breathPhase;
@@ -34,11 +32,6 @@ public sealed class ProceduralAnimator
     private float _emitCooldown;
     private uint _emitSequence;
     private CharacterFsmState? _lastEmittingState;
-
-    public ProceduralAnimator()
-    {
-        _readOnlyParticles = _particleSnapshots.AsReadOnly();
-    }
 
     public void TriggerSquashImpulse()
     {
@@ -83,15 +76,13 @@ public sealed class ProceduralAnimator
         float scaleX = Math.Clamp(1f + _squashAmount, MinScale, MaxScale);
         float scaleY = Math.Clamp(1f - _squashAmount, MinScale, MaxScale);
 
-        RebuildSnapshots();
-
         return new ProceduralPose(
             offsetY,
             tiltDegrees,
             scaleX,
             scaleY,
             facingRight,
-            _readOnlyParticles);
+            CreateParticleSnapshotArray());
     }
 
     private void UpdateParticles(float dt, CharacterFsmState state, bool facingRight)
@@ -155,19 +146,26 @@ public sealed class ProceduralAnimator
         };
     }
 
-    private void RebuildSnapshots()
+    private IReadOnlyList<ParticleSnapshot> CreateParticleSnapshotArray()
     {
-        _particleSnapshots.Clear();
+        if (_activeParticleCount == 0)
+        {
+            return Array.Empty<ParticleSnapshot>();
+        }
+
+        var snapshots = new ParticleSnapshot[_activeParticleCount];
         for (int i = 0; i < _activeParticleCount; i++)
         {
             ActiveParticle particle = _particles[i];
             float lifeRatio = Math.Clamp(1f - (particle.Age / particle.Lifetime), 0f, 1f);
-            _particleSnapshots.Add(new ParticleSnapshot(
+            snapshots[i] = new ParticleSnapshot(
                 particle.Kind,
                 particle.OffsetX,
                 particle.OffsetY,
-                lifeRatio));
+                lifeRatio);
         }
+
+        return snapshots;
     }
 
     private static bool TryGetParticleProfile(CharacterFsmState state, out ParticleProfile profile)
