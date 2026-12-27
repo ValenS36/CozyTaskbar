@@ -371,13 +371,48 @@ public static class PlaceholderPixelAssets
         }
 
         const int maxChars = 34;
+        const int maxBubbleWidth = 232;
+        const int horizontalPadding = 12;
+        const int maxTextWidth = maxBubbleWidth - horizontalPadding;
+
+        bool truncated = false;
         if (text.Length > maxChars)
         {
-            text = string.Concat(text.AsSpan(0, maxChars - 3), "...");
+            int cut = maxChars - 3;
+            if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
+            {
+                cut--;
+            }
+
+            text = text[..cut];
+            truncated = true;
         }
 
-        float measured = font.MeasureText(text, paint);
-        int bubbleWidth = Math.Clamp((int)MathF.Ceiling(measured) + 12, 30, 232);
+        string displayText = truncated ? string.Concat(text, "...") : text;
+        float measured = font.MeasureText(displayText, paint);
+        if (measured > maxTextWidth)
+        {
+            int trimLen = text.Length;
+            while (trimLen > 0)
+            {
+                trimLen--;
+                if (trimLen > 0 && char.IsHighSurrogate(text[trimLen - 1]))
+                {
+                    trimLen--;
+                }
+
+                string candidate = string.Concat(text.AsSpan(0, trimLen), "...");
+                float candidateWidth = font.MeasureText(candidate, paint);
+                if (candidateWidth <= maxTextWidth || trimLen == 0)
+                {
+                    displayText = candidate;
+                    measured = candidateWidth;
+                    break;
+                }
+            }
+        }
+
+        int bubbleWidth = Math.Clamp((int)MathF.Ceiling(measured) + horizontalPadding, 30, maxBubbleWidth);
         const int bubbleHeight = 16;
 
         // Clamp strictly inside room horizontal bounds so outer click-through margins stay alpha == 0.
@@ -399,8 +434,12 @@ public static class PlaceholderPixelAssets
         FillRect(canvas, paint, tailX - 1, top + bubbleHeight + 1, 3, 1, MasterPalette.WallHighlight);
         FillRect(canvas, paint, tailX, top + bubbleHeight + 2, 1, 1, MasterPalette.Outline);
 
+        // Clip text strictly inside the bubble interior so wide glyph overhangs never escape.
+        canvas.Save();
+        canvas.ClipRect(new SKRect(left + 2, top + 1, left + bubbleWidth - 2, top + bubbleHeight - 1));
         paint.Color = MasterPalette.Outline;
-        canvas.DrawText(text, left + 6, top + 11, SKTextAlign.Left, font, paint);
+        canvas.DrawText(displayText, left + 6, top + 11, SKTextAlign.Left, font, paint);
+        canvas.Restore();
     }
 
     private static void DrawGardenShell(SKCanvas canvas, SKPaint paint)

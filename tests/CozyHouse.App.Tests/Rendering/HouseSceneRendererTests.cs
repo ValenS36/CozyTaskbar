@@ -211,6 +211,34 @@ public class HouseSceneRendererTests
         }
     }
 
+    [Fact]
+    public void RenderFrame_WideSpeechBubbleAtRightEdgeIsTruncatedAndClipped()
+    {
+        var rightEdge = new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Idle, HouseStateEngine.FloorRightX, new FixedClock().Now);
+        var engine = new HouseStateEngine(new FixedClock(), new FixedRandom(), RoomId.Kitchen, rightEdge);
+        using var renderer = new HouseSceneRenderer();
+
+        SKBitmap frame = renderer.RenderFrame(engine, new string('W', 34));
+
+        for (int y = 0; y < HouseStateEngine.RoofTopY; y++)
+        {
+            for (int x = 0; x < HouseSceneRenderer.Width; x++)
+            {
+                byte alpha = frame.GetPixel(x, y).Alpha;
+                Assert.True(alpha == 0, $"Expected alpha 0 at top margin ({x}, {y}), got {alpha}.");
+            }
+        }
+
+        for (int y = 0; y < HouseSceneRenderer.Height; y++)
+        {
+            for (int x = HouseStateEngine.RoomRightX; x < HouseSceneRenderer.Width; x++)
+            {
+                byte alpha = frame.GetPixel(x, y).Alpha;
+                Assert.True(alpha == 0, $"Expected alpha 0 at right margin ({x}, {y}), got {alpha}.");
+            }
+        }
+    }
+
     [Theory]
     [InlineData(CharacterFsmState.Cook, RoomId.Kitchen)]
     [InlineData(CharacterFsmState.Sleep, RoomId.Bedroom)]
