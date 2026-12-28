@@ -38,6 +38,7 @@ public partial class FocusAndTasksWindow : Window
     private readonly StudyTimerService _timerService;
     private readonly StudySessionRepository _sessionRepository;
     private readonly EconomyAndTaskService _economyService;
+    private readonly CoinLedgerRepository? _coinLedgerRepository;
     private readonly IClock _clock;
     private readonly DispatcherTimer _uiTimer;
     private readonly Dictionary<string, int> _awardedCoinsByTaskId = new(StringComparer.Ordinal);
@@ -51,7 +52,8 @@ public partial class FocusAndTasksWindow : Window
         StudyTimerService timerService,
         StudySessionRepository sessionRepository,
         EconomyAndTaskService economyService,
-        IClock clock)
+        IClock clock,
+        CoinLedgerRepository? coinLedgerRepository = null)
     {
         ArgumentNullException.ThrowIfNull(timerService);
         ArgumentNullException.ThrowIfNull(sessionRepository);
@@ -62,6 +64,7 @@ public partial class FocusAndTasksWindow : Window
         _sessionRepository = sessionRepository;
         _economyService = economyService;
         _clock = clock;
+        _coinLedgerRepository = coinLedgerRepository;
 
         InitializeComponent();
 
@@ -320,6 +323,7 @@ public partial class FocusAndTasksWindow : Window
     private void RefreshTasksList()
     {
         IReadOnlyList<TaskItem> items = _economyService.ListTasks(includeCompleted: _showAllTasks);
+        Dictionary<string, int>? awardedAiCoins = null;
         var rows = new List<TaskRowViewModel>(items.Count);
 
         for (int i = 0; i < items.Count; i++)
@@ -327,17 +331,26 @@ public partial class FocusAndTasksWindow : Window
             TaskItem item = items[i];
             bool isCompleted = string.Equals(item.Status, EconomyAndTaskService.StatusCompleted, StringComparison.Ordinal);
             bool hasDescription = !string.IsNullOrWhiteSpace(item.Description);
+            bool isAiTask = string.Equals(item.Source, EconomyAndTaskService.SourceAi, StringComparison.OrdinalIgnoreCase);
 
-            int displayCoins = _awardedCoinsByTaskId.TryGetValue(item.Id, out int awarded)
-                ? awarded
-                : Math.Max(0, item.CoinReward);
+            int displayCoins;
+            if (isCompleted && isAiTask && _coinLedgerRepository is not null)
+            {
+                awardedAiCoins ??= _coinLedgerRepository.GetAwardedCoinsMap(CoinLedgerRepository.ReasonAiTask);
+                displayCoins = awardedAiCoins.GetValueOrDefault(item.Id, 0);
+            }
+            else
+            {
+                displayCoins = _awardedCoinsByTaskId.TryGetValue(item.Id, out int awarded)
+                    ? awarded
+                    : Math.Max(0, item.CoinReward);
+            }
+
             bool showCoins = displayCoins > 0;
             string coinsLabel = isCompleted ? $"+{displayCoins} koin" : $"{displayCoins} koin";
 
             string difficultyLabel = GetDifficultyLabel(item.Difficulty);
-            string sourceLabel = string.Equals(item.Source, EconomyAndTaskService.SourceAi, StringComparison.OrdinalIgnoreCase)
-                ? "AI"
-                : "Manual";
+            string sourceLabel = isAiTask ? "AI" : "Manual";
             string metadataLabel = $"{item.Category} | {difficultyLabel} | {sourceLabel}";
 
             rows.Add(new TaskRowViewModel(

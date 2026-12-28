@@ -107,6 +107,35 @@ public sealed class CoinLedgerRepository(HouseDatabase database)
         cmd.ExecuteNonQuery();
     }
 
+    public Dictionary<string, int> GetAwardedCoinsMap(string reason)
+    {
+        var totals = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return totals;
+        }
+
+        using var connection = _database.OpenConnection();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT ref_id, SUM(delta)
+            FROM coin_ledger
+            WHERE reason = $reason AND delta > 0 AND ref_id IS NOT NULL
+            GROUP BY ref_id;
+            """;
+        cmd.Parameters.AddWithValue("$reason", reason);
+
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            string refId = reader.GetString(0);
+            int total = checked((int)reader.GetInt64(1));
+            totals[refId] = total;
+        }
+
+        return totals;
+    }
+
     public IReadOnlyList<CoinLedgerEntry> ListRecent(int limit = 20)
     {
         if (limit <= 0)

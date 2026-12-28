@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -31,6 +32,7 @@ public partial class OverlayWindow : Window
 
     private const double SpeechBubbleDurationSeconds = 3.5;
     private const double MaxFrameDeltaSeconds = 0.1;
+    private const int MaxSpeechBubbleLength = 34;
     private const string CharacterGreetingMessage = "Halo! Senang bertemu lagi.";
 
     private static readonly SolidColorBrush ActiveTabBackgroundBrush = CreateFrozenBrush(0x4E, 0x30, 0x22);
@@ -254,6 +256,32 @@ public partial class OverlayWindow : Window
         }
     }
 
+    public void HandleCharacterAiReply(string summary)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => HandleCharacterAiReply(summary));
+            return;
+        }
+
+        _engine.HandleCharacterClicked();
+        string truncated = TruncateForBubble(summary);
+        if (!string.IsNullOrEmpty(truncated))
+        {
+            ShowNotificationBubble(truncated);
+        }
+        else if (!_isHidden)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
+
     public void AllowClose() => _allowClose = true;
 
     public void SaveState()
@@ -456,6 +484,55 @@ public partial class OverlayWindow : Window
 
     private void ShowSpeechBubble(string message) => ShowNotificationBubble(message);
 
+    private static string TruncateForBubble(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(Math.Min(text.Length, MaxSpeechBubbleLength + 8));
+        bool previousWasSpace = false;
+
+        foreach (char ch in text.Trim())
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!previousWasSpace)
+                {
+                    sb.Append(' ');
+                    previousWasSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                previousWasSpace = false;
+            }
+        }
+
+        string normalized = sb.ToString().Trim();
+        if (normalized.Length <= MaxSpeechBubbleLength)
+        {
+            return normalized;
+        }
+
+        int cutLength = MaxSpeechBubbleLength - 1;
+        while (cutLength > 0 && char.IsWhiteSpace(normalized[cutLength - 1]))
+        {
+            cutLength--;
+        }
+
+        if (cutLength > 0 && char.IsHighSurrogate(normalized[cutLength - 1]))
+        {
+            cutLength--;
+        }
+
+        return cutLength == 0
+            ? "…"
+            : string.Concat(normalized.AsSpan(0, cutLength), "…");
+    }
+
     private void BeginDragMove()
     {
         RegisterInteraction();
@@ -540,7 +617,16 @@ public partial class OverlayWindow : Window
         {
             case HitTargetKind.Character:
                 _engine.HandleCharacterClicked();
-                ShowSpeechBubble(CharacterGreetingMessage);
+                if (e.ClickCount >= 2)
+                {
+                    RegisterInteraction();
+                    ToolRequested?.Invoke(this, "chat");
+                }
+                else
+                {
+                    ShowSpeechBubble(CharacterGreetingMessage);
+                }
+
                 e.Handled = true;
                 break;
 
@@ -589,9 +675,20 @@ public partial class OverlayWindow : Window
         ToolRequested?.Invoke(this, "focus");
     }
 
-    private void ChatButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Chat AI hadir di M3.");
+    private void ChatButton_Click(object sender, RoutedEventArgs e)
+    {
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "chat");
+    }
+
     private void ShopButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Toko dekorasi hadir di M4.");
     private void DecorButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Mode Dekor hadir di M4.");
-    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Pengaturan hadir di M3.");
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "settings");
+    }
+
     private void HideButton_Click(object sender, RoutedEventArgs e) => SetHiddenState(true);
 }

@@ -253,7 +253,7 @@
 
                     <Button x:Name="SettingsButton"
                             Style="{StaticResource HudIconButtonStyle}"
-                            ToolTip="Set"
+                            ToolTip="Pengaturan"
                             Click="SettingsButton_Click">
                         <Path Width="12"
                               Height="12"
