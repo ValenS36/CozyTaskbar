@@ -206,7 +206,7 @@ public sealed class HouseStateEngine
                         "Papan Notes",
                         RoomId.Living,
                         new VirtualRect(204, 34, 64, 36),
-                        "Papan Notes (hadir di M2)")
+                        "Buka Papan Notes")
                 ])),
             new RoomDefinition(
                 RoomId.Bedroom,
@@ -221,19 +221,19 @@ public sealed class HouseStateEngine
                         "Lemari Buku",
                         RoomId.Bedroom,
                         new VirtualRect(28, 34, 42, 56),
-                        "Lemari Buku (hadir di M2)"),
+                        "Buka Lemari Buku"),
                     new FurnitureHotspot(
                         "wall_clock",
                         "Jam Dinding",
                         RoomId.Bedroom,
                         new VirtualRect(148, 26, 20, 20),
-                        "Jam Dinding (hadir di M2)"),
+                        "Buka Timer Fokus"),
                     new FurnitureHotspot(
                         "study_desk",
                         "Meja Belajar",
                         RoomId.Bedroom,
                         new VirtualRect(126, 56, 62, 34),
-                        "Meja Belajar (hadir di M2)"),
+                        "Buka Meja Notes"),
                     new FurnitureHotspot(
                         "bed",
                         "Kasur",
