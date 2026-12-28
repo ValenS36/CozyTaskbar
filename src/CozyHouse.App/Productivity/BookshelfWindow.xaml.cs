@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -49,6 +50,7 @@ public partial class BookshelfWindow : Window
     private readonly BookshelfService _bookshelfService;
     private readonly string _coversRoot;
     private readonly string _coversRootWithSeparator;
+    private readonly Dictionary<string, (string CoverPath, BitmapImage Image)> _coverCache = new(StringComparer.Ordinal);
 
     private BookRecord? _selectedBook;
     private bool _isSuppressingUiEvents;
@@ -90,6 +92,7 @@ public partial class BookshelfWindow : Window
             BooksListBox.ItemsSource = null;
             DetailCoverImage.Source = null;
             _selectedBook = null;
+            _coverCache.Clear();
         }
 
         base.OnClosed(e);
@@ -109,7 +112,7 @@ public partial class BookshelfWindow : Window
         for (int i = 0; i < books.Count; i++)
         {
             BookRecord book = books[i];
-            BitmapImage? coverImage = LoadCoverImage(book.CoverPath);
+            BitmapImage? coverImage = GetOrLoadCoverImage(book);
             bool isMissing = _bookshelfService.IsTargetMissing(book);
             (string statusLabel, SolidColorBrush statusBrush) = GetStatusPresentation(book.Status);
             string pageSummary = book.TotalPages > 0
@@ -212,7 +215,7 @@ public partial class BookshelfWindow : Window
         DetailCoverMonogram.Text = GetCoverInitial(book.Title);
         DetailCoverTypeLabel.Text = book.IsUrl ? "URL" : "BUKU";
 
-        BitmapImage? coverImage = preloadedCover ?? LoadCoverImage(book.CoverPath);
+        BitmapImage? coverImage = preloadedCover ?? GetOrLoadCoverImage(book);
         if (coverImage is not null)
         {
             DetailCoverImage.Source = coverImage;
@@ -267,6 +270,44 @@ public partial class BookshelfWindow : Window
         DetailFeedbackText.Visibility = Visibility.Collapsed;
     }
 
+    private BitmapImage? GetOrLoadCoverImage(BookRecord book)
+    {
+        if (string.IsNullOrWhiteSpace(book.CoverPath))
+        {
+            _coverCache.Remove(book.Id);
+            return null;
+        }
+
+        if (_coverCache.TryGetValue(book.Id, out (string CoverPath, BitmapImage Image) cached) &&
+            string.Equals(cached.CoverPath, book.CoverPath, PathComparison))
+        {
+            return cached.Image;
+        }
+
+        BitmapImage? loaded = LoadCoverImage(book.CoverPath);
+        if (loaded is not null)
+        {
+            _coverCache[book.Id] = (book.CoverPath, loaded);
+        }
+        else
+        {
+            _coverCache.Remove(book.Id);
+        }
+
+        return loaded;
+    }
+
+    private void EnsureBookDetailSynced(BookRecord book)
+    {
+        if (BooksListBox.SelectedItem is BookRowViewModel selectedRow &&
+            string.Equals(selectedRow.Id, book.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ShowBookDetail(book, preloadedCover: null);
+    }
+
     /// <summary>
     /// Loads a cover PNG strictly into memory with BitmapCacheOption.OnLoad + Freeze()
     /// so the file on disk is never locked when replaced or deleted.
@@ -296,7 +337,7 @@ public partial class BookshelfWindow : Window
             bitmap.Freeze();
             return bitmap;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException or ArgumentException or FormatException or COMException)
         {
             return null;
         }
@@ -431,7 +472,7 @@ public partial class BookshelfWindow : Window
 
         ResetFiltersToShowBook(created);
         RefreshBooksList(selectBookId: created.Id, autoSelectFirst: false);
-        ShowBookDetail(created, preloadedCover: null);
+        EnsureBookDetailSynced(created);
         ShowDetailFeedback("Buku file berhasil ditambahkan.", isError: false);
     }
 
@@ -470,7 +511,7 @@ public partial class BookshelfWindow : Window
 
         ResetFiltersToShowBook(created);
         RefreshBooksList(selectBookId: created.Id, autoSelectFirst: false);
-        ShowBookDetail(created, preloadedCover: null);
+        EnsureBookDetailSynced(created);
         ShowDetailFeedback("Tautan buku berhasil ditambahkan.", isError: false);
     }
 
@@ -555,9 +596,9 @@ public partial class BookshelfWindow : Window
             return;
         }
 
-        BitmapImage? freshCover = LoadCoverImage(updated.CoverPath);
+        _coverCache.Remove(updated.Id);
         RefreshBooksList(selectBookId: updated.Id, autoSelectFirst: false);
-        ShowBookDetail(updated, freshCover);
+        EnsureBookDetailSynced(updated);
         ShowDetailFeedback("Sampul diperbarui.", isError: false);
     }
 
@@ -598,7 +639,7 @@ public partial class BookshelfWindow : Window
             }
 
             RefreshBooksList(selectBookId: relinked.Id, autoSelectFirst: false);
-            ShowBookDetail(relinked, preloadedCover: null);
+            EnsureBookDetailSynced(relinked);
             ShowDetailFeedback("Tautan URL diperbarui.", isError: false);
             return;
         }
@@ -628,7 +669,7 @@ public partial class BookshelfWindow : Window
         }
 
         RefreshBooksList(selectBookId: updated.Id, autoSelectFirst: false);
-        ShowBookDetail(updated, preloadedCover: null);
+        EnsureBookDetailSynced(updated);
         ShowDetailFeedback("File buku berhasil ditautkan ulang.", isError: false);
     }
 
@@ -706,7 +747,7 @@ public partial class BookshelfWindow : Window
         }
 
         RefreshBooksList(selectBookId: updated.Id, autoSelectFirst: false);
-        ShowBookDetail(updated, preloadedCover: null);
+        EnsureBookDetailSynced(updated);
 
         string message = updated.TotalPages > 0 && updated.CurrentPage == updated.TotalPages
             ? "Progres disimpan. Buku ditandai Selesai."
@@ -736,6 +777,7 @@ public partial class BookshelfWindow : Window
         }
 
         _bookshelfService.DeleteBook(deleting.Id);
+        _coverCache.Remove(deleting.Id);
         TryDeleteManagedCoverFile(deleting.CoverPath);
         RefreshBooksList(selectBookId: null, autoSelectFirst: true);
     }

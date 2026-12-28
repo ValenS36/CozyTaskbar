@@ -35,6 +35,7 @@ public partial class NotesWindow : Window
     private string? _selectedNoteId;
     private string? _selectedFolderFilter;
     private bool _isDirty;
+    private bool _noteLoadFailed;
     private bool _isSuppressingUiEvents;
     private bool _hasSyncedOnLoad;
     private bool _isClosed;
@@ -243,6 +244,7 @@ public partial class NotesWindow : Window
         try
         {
             _selectedNoteId = note.Id;
+            _noteLoadFailed = loadError is not null;
             TitleTextBox.Text = note.Title;
             FolderTextBox.Text = note.Folder;
             TagsTextBox.Text = note.Tags.Count > 0 ? string.Join(", ", note.Tags) : string.Empty;
@@ -255,6 +257,7 @@ public partial class NotesWindow : Window
         }
 
         UpdateDirtyIndicator();
+        UpdateEditorAvailability();
         UpdateDeleteButtonState();
         RefreshPreviewIfVisible();
 
@@ -278,6 +281,7 @@ public partial class NotesWindow : Window
         try
         {
             _selectedNoteId = null;
+            _noteLoadFailed = false;
             NotesListBox.SelectedItem = null;
             TitleTextBox.Text = string.Empty;
             FolderTextBox.Text = string.IsNullOrWhiteSpace(_selectedFolderFilter)
@@ -293,6 +297,7 @@ public partial class NotesWindow : Window
         }
 
         UpdateDirtyIndicator();
+        UpdateEditorAvailability();
         UpdateDeleteButtonState();
         RefreshPreviewIfVisible();
         EditorStatusText.Text = "Catatan baru siap ditulis.";
@@ -307,6 +312,12 @@ public partial class NotesWindow : Window
 
     private bool SaveCurrentNote()
     {
+        if (_noteLoadFailed)
+        {
+            SetStatusMessage("File catatan gagal dibaca. Penyimpanan diblokir agar isi file tidak tertimpa.", isError: true);
+            return false;
+        }
+
         string title = TitleTextBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -414,6 +425,12 @@ public partial class NotesWindow : Window
             DirtyBadgeText.Foreground = SuccessSageBrush;
             DirtyBadgeBorder.BorderBrush = SubtleBorderBrush;
         }
+    }
+
+    private void UpdateEditorAvailability()
+    {
+        EditorTextBox.IsEnabled = !_noteLoadFailed;
+        SaveButton.IsEnabled = !_noteLoadFailed;
     }
 
     private void UpdateDeleteButtonState()
@@ -596,8 +613,30 @@ public partial class NotesWindow : Window
         }
         else if (previousId is not null)
         {
-            BeginNewDraft(focusTitle: false);
+            NoteRecord? existingUnfiltered = FindNoteByIdUnfiltered(previousId);
+            if (existingUnfiltered is not null)
+            {
+                LoadNoteIntoEditor(existingUnfiltered);
+            }
+            else
+            {
+                BeginNewDraft(focusTitle: false);
+            }
         }
+    }
+
+    private NoteRecord? FindNoteByIdUnfiltered(string noteId)
+    {
+        IReadOnlyList<NoteRecord> allNotes = _notesService.Search();
+        for (int i = 0; i < allNotes.Count; i++)
+        {
+            if (string.Equals(allNotes[i].Id, noteId, StringComparison.Ordinal))
+            {
+                return allNotes[i];
+            }
+        }
+
+        return null;
     }
 
     private void NotesListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
