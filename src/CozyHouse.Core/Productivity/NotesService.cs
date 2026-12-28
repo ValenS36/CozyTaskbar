@@ -277,10 +277,7 @@ public sealed class NotesService
             throw new InvalidOperationException($"Note path '{fullPath}' escapes the notes directory.");
         }
 
-        if (ContainsReparsePointInsideRoot(trimmedResolved))
-        {
-            throw new InvalidOperationException($"Note path '{fullPath}' traverses a symlink or reparse point.");
-        }
+        ValidateNoReparsePointTopDown(trimmedResolved, fullPath);
 
         return resolved;
     }
@@ -339,7 +336,7 @@ public sealed class NotesService
 
             foreach (string subDir in subDirs)
             {
-                if (IsReparsePoint(subDir))
+                if (IsReparsePointOrInaccessible(subDir))
                 {
                     continue;
                 }
@@ -362,7 +359,7 @@ public sealed class NotesService
 
             foreach (string mdFile in mdFiles)
             {
-                if (IsReparsePoint(mdFile))
+                if (IsReparsePointOrInaccessible(mdFile))
                 {
                     continue;
                 }
@@ -413,54 +410,58 @@ public sealed class NotesService
         }
     }
 
-    private bool ContainsReparsePointInsideRoot(string trimmedResolvedPath)
+    private void ValidateNoReparsePointTopDown(string trimmedResolvedPath, string originalPath)
     {
-        string? current = trimmedResolvedPath;
-        while (!string.IsNullOrEmpty(current))
+        string relative = Path.GetRelativePath(_notesRoot, trimmedResolvedPath);
+        if (string.IsNullOrEmpty(relative) || relative == ".")
         {
-            string trimmedCurrent = Path.TrimEndingDirectorySeparator(current);
-            if (string.Equals(trimmedCurrent, _notesRoot, PathComparison))
-            {
-                break;
-            }
-
-            if (trimmedCurrent.Length <= _notesRoot.Length &&
-                !trimmedCurrent.StartsWith(_notesRootWithSeparator, PathComparison))
-            {
-                break;
-            }
-
-            if (IsReparsePoint(trimmedCurrent))
-            {
-                return true;
-            }
-
-            string? parent = Path.GetDirectoryName(trimmedCurrent);
-            if (string.IsNullOrEmpty(parent) || string.Equals(parent, trimmedCurrent, PathComparison))
-            {
-                break;
-            }
-
-            current = parent;
+            return;
         }
 
-        return false;
+        string[] segments = relative.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+
+        string current = _notesRoot;
+        for (int i = 0; i < segments.Length; i++)
+        {
+            current = Path.Combine(current, segments[i]);
+
+            FileAttributes attrs;
+            try
+            {
+                attrs = File.GetAttributes(current);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Nothing below a missing segment can exist on disk.
+                break;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                throw new InvalidOperationException(
+                    $"Note path '{originalPath}' could not be verified safely inside the notes directory.",
+                    ex);
+            }
+
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Note path '{originalPath}' traverses a symlink or reparse point.");
+            }
+        }
     }
 
-    private static bool IsReparsePoint(string path)
+    private static bool IsReparsePointOrInaccessible(string path)
     {
         try
         {
             FileAttributes attrs = File.GetAttributes(path);
             return (attrs & FileAttributes.ReparsePoint) != 0;
         }
-        catch (FileNotFoundException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException or IOException)
         {
-            return false;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return false;
+            return true;
         }
     }
 

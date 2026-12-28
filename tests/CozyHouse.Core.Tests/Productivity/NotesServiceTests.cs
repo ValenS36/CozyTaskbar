@@ -276,8 +276,28 @@ public sealed class NotesServiceTests : IDisposable
             Assert.Empty(_service.Search());
 
             string escapedViaJunction = Path.Combine(junctionPath, "bocor.md");
-            Assert.Throws<InvalidOperationException>(() =>
+            var ensureEx = Assert.Throws<InvalidOperationException>(() =>
                 _service.EnsureInsideNotesDirectory(escapedViaJunction));
+            Assert.Contains("reparse point", ensureEx.Message, StringComparison.OrdinalIgnoreCase);
+
+            var tamperedBehindJunction = new NoteRecord(
+                Id: "tampered-junction",
+                Title: "Tampered Junction",
+                Folder: "Umum",
+                Tags: [],
+                FilePath: escapedViaJunction,
+                UpdatedAt: _clock.Now);
+            _repository.Upsert(tamperedBehindJunction);
+
+            var readEx = Assert.Throws<InvalidOperationException>(() =>
+                _service.ReadContent("tampered-junction"));
+            Assert.Contains("reparse point", readEx.Message, StringComparison.OrdinalIgnoreCase);
+
+            // Top-down check stops at the junction itself before probing deeper segments (which would fail with IOException).
+            string unprobedChild = Path.Combine(junctionPath, "nested", "bad*name.md");
+            var topDownEx = Assert.Throws<InvalidOperationException>(() =>
+                _service.EnsureInsideNotesDirectory(unprobedChild));
+            Assert.Contains("reparse point", topDownEx.Message, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
