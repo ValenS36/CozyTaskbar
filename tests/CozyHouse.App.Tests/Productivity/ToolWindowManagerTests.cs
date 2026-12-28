@@ -103,6 +103,55 @@ public class ToolWindowManagerTests
     }
 
     [Fact]
+    public void CloseAll_KeepsWindowTrackedWhenClosingIsCancelled()
+    {
+        RunOnSta(() =>
+        {
+            using var manager = new ToolWindowManager();
+            int factoryCalls = 0;
+            bool cancelClosing = true;
+            bool closed = false;
+
+            Window CreateCancellableWindow()
+            {
+                factoryCalls++;
+                var window = CreateOffscreenWindow();
+                window.Closing += (_, e) =>
+                {
+                    if (cancelClosing)
+                    {
+                        e.Cancel = true;
+                    }
+                };
+                window.Closed += (_, _) => closed = true;
+                return window;
+            }
+
+            Window first = manager.ShowOrActivate("notes", CreateCancellableWindow);
+            Assert.Equal(1, factoryCalls);
+            Assert.Equal(1, manager.OpenCount);
+
+            manager.CloseAll();
+
+            Assert.False(closed);
+            Assert.True(first.IsVisible);
+            Assert.Equal(1, manager.OpenCount);
+            Assert.True(manager.IsOpen("notes"));
+
+            Window reused = manager.ShowOrActivate("notes", CreateCancellableWindow);
+            Assert.Same(first, reused);
+            Assert.Equal(1, factoryCalls);
+
+            cancelClosing = false;
+            manager.CloseAll();
+
+            Assert.True(closed);
+            Assert.Equal(0, manager.OpenCount);
+            Assert.False(manager.IsOpen("notes"));
+        });
+    }
+
+    [Fact]
     public void Dispose_ClosesOpenWindows_AndRejectsNewWindows()
     {
         RunOnSta(() =>

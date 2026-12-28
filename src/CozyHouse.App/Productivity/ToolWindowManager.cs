@@ -88,12 +88,9 @@ public sealed class ToolWindowManager : IDisposable
             return;
         }
 
-        var snapshot = _openWindows.Values.ToArray();
-        _openWindows.Clear();
-
-        foreach ((Window window, EventHandler closedHandler) in snapshot)
+        var snapshot = _openWindows.ToArray();
+        foreach ((string key, (Window window, EventHandler closedHandler)) in snapshot)
         {
-            window.Closed -= closedHandler;
             try
             {
                 window.Close();
@@ -101,6 +98,8 @@ public sealed class ToolWindowManager : IDisposable
             catch (InvalidOperationException)
             {
                 // Window may already be closed or dispatcher may be shutting down.
+                window.Closed -= closedHandler;
+                RemoveIfCurrent(key, window);
             }
         }
     }
@@ -114,6 +113,16 @@ public sealed class ToolWindowManager : IDisposable
 
         _disposed = true;
         CloseAll();
+
+        if (_openWindows.Count > 0)
+        {
+            var residual = _openWindows.Values.ToArray();
+            _openWindows.Clear();
+            foreach ((Window window, EventHandler closedHandler) in residual)
+            {
+                window.Closed -= closedHandler;
+            }
+        }
     }
 
     private void RemoveIfCurrent(string key, Window window)

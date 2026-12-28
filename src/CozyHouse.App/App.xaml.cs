@@ -213,12 +213,11 @@ public partial class App : WpfApplication
             }
         });
 
-        RunCleanupSafe("close tool windows", () =>
+        RunCleanupSafe("detach overlay tool event", () =>
         {
-            if (_toolWindowManager is not null)
+            if (_overlayWindow is not null)
             {
-                _toolWindowManager.Dispose();
-                _toolWindowManager = null;
+                _overlayWindow.ToolRequested -= OnToolRequested;
             }
         });
 
@@ -235,13 +234,21 @@ public partial class App : WpfApplication
             }
         });
 
+        RunCleanupSafe("close tool windows", () =>
+        {
+            if (_toolWindowManager is not null)
+            {
+                _toolWindowManager.Dispose();
+                _toolWindowManager = null;
+            }
+        });
+
         RunCleanupSafe("close overlay window", () =>
         {
             if (_overlayWindow is not null)
             {
                 _overlayWindow.ScaleChanged -= OnWindowScaleChanged;
                 _overlayWindow.HiddenStateChanged -= OnWindowHiddenStateChanged;
-                _overlayWindow.ToolRequested -= OnToolRequested;
                 _overlayWindow.AllowClose();
                 _overlayWindow.Close();
                 _overlayWindow = null;
@@ -281,7 +288,7 @@ public partial class App : WpfApplication
 
     private void OnStudyBreakCompleted(object? sender, EventArgs e)
     {
-        _overlayWindow?.ShowNotificationBubble("Istirahat selesai! Siap fokus lagi?");
+        _overlayWindow?.ShowNotificationBubble("Istirahat selesai, siap fokus!");
         PlaySoftNotificationSound();
     }
 
@@ -354,8 +361,19 @@ public partial class App : WpfApplication
     private void OnResetPositionRequested(object? sender, EventArgs e) =>
         _overlayWindow?.ResetPosition();
 
-    private void OnExitRequested(object? sender, EventArgs e) =>
+    private void OnExitRequested(object? sender, EventArgs e)
+    {
+        if (_toolWindowManager is not null)
+        {
+            _toolWindowManager.CloseAll();
+            if (_toolWindowManager.OpenCount > 0)
+            {
+                return;
+            }
+        }
+
         Shutdown();
+    }
 
     private void OnWindowScaleChanged(object? sender, int scale) =>
         _trayController?.UpdateScale(scale);
