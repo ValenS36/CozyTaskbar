@@ -1,0 +1,394 @@
+<Window x:Class="CozyHouse.App.Ai.AiChatWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Obrolan AI"
+        Width="460"
+        Height="560"
+        MinWidth="380"
+        MinHeight="420"
+        ShowInTaskbar="True"
+        WindowStartupLocation="CenterScreen"
+        Background="#2B1B17"
+        Foreground="#F2DEC4"
+        FontFamily="Segoe UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/CozyHouse.App;component/Productivity/CozyToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="12,10,12,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header: character display name, API key status, coin balance, Bersihkan button -->
+        <Border Grid.Row="0"
+                Background="{StaticResource CozySurfaceBrush}"
+                BorderBrush="{StaticResource CozyBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="10,8"
+                Margin="0,0,0,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,0">
+                    <TextBlock x:Name="CharacterNameText"
+                               Text="Penghuni"
+                               FontSize="14"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource CozyTextBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal"
+                                Margin="0,2,0,0">
+                        <Ellipse x:Name="ApiStatusDot"
+                                 Width="7"
+                                 Height="7"
+                                 Fill="{StaticResource CozySuccessBrush}"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,5,0" />
+                        <TextBlock x:Name="ApiStatusText"
+                                   Text="Siap"
+                                   FontSize="11"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </StackPanel>
+
+                <Border Grid.Column="1"
+                        Background="{StaticResource CozyBackgroundBrush}"
+                        BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="9,3"
+                        VerticalAlignment="Center"
+                        Margin="0,0,6,0">
+                    <TextBlock x:Name="CoinBalanceText"
+                               Text="0 koin"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource CozyAccentBrush}" />
+                </Border>
+
+                <Button x:Name="ClearChatButton"
+                        Grid.Column="2"
+                        Content="Bersihkan"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        FontSize="11"
+                        Padding="8,4"
+                        VerticalAlignment="Center"
+                        ToolTip="Hapus riwayat obrolan karakter ini"
+                        Click="ClearChatButton_Click" />
+            </Grid>
+        </Border>
+
+        <!-- Chat history area -->
+        <Border Grid.Row="1"
+                Background="{StaticResource CozyBackgroundBrush}"
+                BorderBrush="{StaticResource CozyBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Margin="0,0,0,8">
+            <Grid>
+                <ScrollViewer x:Name="ChatScrollViewer"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="10,8,10,8">
+                    <StackPanel>
+                        <ItemsControl x:Name="ChatItemsControl">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border HorizontalAlignment="{Binding Alignment}"
+                                            Background="{Binding BubbleBackground}"
+                                            BorderBrush="{Binding BubbleBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="{Binding BubbleCornerRadius}"
+                                            Padding="10,6"
+                                            Margin="{Binding BubbleMargin}">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal"
+                                                        HorizontalAlignment="{Binding MetaAlignment}"
+                                                        Margin="0,0,0,2">
+                                                <TextBlock Text="{Binding SenderLabel}"
+                                                           FontSize="10"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{Binding SenderBrush}"
+                                                           Margin="0,0,6,0" />
+                                                <TextBlock Text="{Binding TimeLabel}"
+                                                           FontSize="10"
+                                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Content}"
+                                                       FontSize="12.5"
+                                                       LineHeight="17.5"
+                                                       Foreground="{StaticResource CozyTextBrush}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Async loading indicator -->
+                        <Border x:Name="BusyIndicatorBorder"
+                                HorizontalAlignment="Left"
+                                Background="{StaticResource CozySurfaceBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8,8,8,2"
+                                Padding="10,6"
+                                Margin="0,2,56,4"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="BusyIndicatorText"
+                                       Text="Sedang berpikir..."
+                                       FontSize="11.5"
+                                       FontStyle="Italic"
+                                       Foreground="{StaticResource CozyMutedTextBrush}" />
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Subtle non-persisted welcome/empty state -->
+                <StackPanel x:Name="EmptyStatePanel"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Margin="24"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed">
+                    <TextBlock x:Name="EmptyGreetingText"
+                               Text="Hai! Ada yang mau dikerjakan atau diceritakan hari ini?"
+                               FontSize="12.5"
+                               Foreground="{StaticResource CozyTextBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="Ketik pesan lalu tekan Kirim, atau tulis tujuan lalu tekan Buat Task."
+                               FontSize="11"
+                               Foreground="{StaticResource CozyMutedTextBrush}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Kartu Pratinjau Task AI (hidden until Buat Task succeeds) -->
+        <Border x:Name="TaskPreviewCard"
+                Grid.Row="2"
+                Background="{StaticResource CozySurfaceBrush}"
+                BorderBrush="{StaticResource CozyAccentBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="10,8"
+                Margin="0,0,0,8"
+                MaxHeight="220"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="Pratinjau Task AI"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource CozyAccentBrush}"
+                               VerticalAlignment="Center" />
+                    <Border Grid.Column="1"
+                            Background="{StaticResource CozyBackgroundBrush}"
+                            BorderBrush="{StaticResource CozyAccentBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="8,2">
+                        <TextBlock x:Name="PreviewCoinsText"
+                                   Text="+20 koin"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource CozyAccentBrush}" />
+                    </Border>
+                </Grid>
+
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Margin="0,0,0,8">
+                    <StackPanel>
+                        <TextBlock Text="Judul"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource CozyMutedTextBrush}" />
+                        <TextBlock x:Name="PreviewTitleText"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource CozyTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,1,0,5" />
+
+                        <StackPanel x:Name="PreviewDescriptionPanel"
+                                    Margin="0,0,0,5">
+                            <TextBlock Text="Deskripsi"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource CozyMutedTextBrush}" />
+                            <TextBlock x:Name="PreviewDescriptionText"
+                                       FontSize="11.5"
+                                       Foreground="{StaticResource CozyTextBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,1,0,0" />
+                        </StackPanel>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Kategori"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                                <TextBlock x:Name="PreviewCategoryText"
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource CozyTextBrush}"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,1,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Kesulitan"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                                <TextBlock x:Name="PreviewDifficultyText"
+                                           FontSize="11.5"
+                                           Foreground="{StaticResource CozyTextBrush}"
+                                           Margin="0,1,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <StackPanel Grid.Row="2"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right">
+                    <Button x:Name="CancelTaskButton"
+                            Content="Batal"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            FontSize="11.5"
+                            Padding="12,4"
+                            Margin="0,0,6,0"
+                            Click="CancelTaskButton_Click" />
+                    <Button x:Name="SaveTaskButton"
+                            Content="Simpan ke Task"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            FontSize="11.5"
+                            Padding="12,4"
+                            Click="SaveTaskButton_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Friendly error / status banner -->
+        <Border x:Name="StatusBannerBorder"
+                Grid.Row="3"
+                Background="{StaticResource CozyDangerSurfaceBrush}"
+                BorderBrush="{StaticResource CozyDangerBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="9,6"
+                Margin="0,0,0,8"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusBannerText"
+                           Grid.Column="0"
+                           FontSize="11.5"
+                           Foreground="{StaticResource CozyTextBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,6,0" />
+                <Button x:Name="DismissBannerButton"
+                        Grid.Column="1"
+                        Content="Tutup"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        FontSize="10.5"
+                        Padding="6,2"
+                        VerticalAlignment="Center"
+                        Click="DismissBannerButton_Click" />
+            </Grid>
+        </Border>
+
+        <!-- Bottom bar: Buat Task, message box, Kirim -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="GenerateTaskButton"
+                    Grid.Column="0"
+                    Content="Buat Task"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    VerticalAlignment="Bottom"
+                    MinHeight="34"
+                    Padding="9,6"
+                    Margin="0,0,6,0"
+                    ToolTip="Ubah isi kotak pesan menjadi draft task dengan AI"
+                    Click="GenerateTaskButton_Click" />
+
+            <Grid Grid.Column="1"
+                  Margin="0,0,6,0">
+                <TextBox x:Name="MessageTextBox"
+                         Style="{StaticResource CozyTextBoxStyle}"
+                         Background="{StaticResource CozySurfaceBrush}"
+                         MinHeight="34"
+                         MaxHeight="88"
+                         Padding="8,6"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         VerticalContentAlignment="Top"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         TextChanged="MessageTextBox_TextChanged"
+                         PreviewKeyDown="MessageTextBox_PreviewKeyDown" />
+                <TextBlock x:Name="MessagePlaceholderText"
+                           Text="Tulis pesan atau tujuan task..."
+                           FontSize="12"
+                           Foreground="{StaticResource CozyMutedTextBrush}"
+                           VerticalAlignment="Top"
+                           Margin="9,7,8,0"
+                           IsHitTestVisible="False" />
+            </Grid>
+
+            <Button x:Name="SendButton"
+                    Grid.Column="2"
+                    Content="Kirim"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    VerticalAlignment="Bottom"
+                    MinHeight="34"
+                    Padding="13,6"
+                    ToolTip="Kirim pesan (Enter; baris baru: Shift+Enter)"
+                    Click="SendButton_Click" />
+        </Grid>
+    </Grid>
+</Window>
