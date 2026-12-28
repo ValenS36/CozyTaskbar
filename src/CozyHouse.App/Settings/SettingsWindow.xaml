@@ -1,0 +1,385 @@
+<Window x:Class="CozyHouse.App.Settings.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pengaturan"
+        Width="500"
+        Height="580"
+        MinWidth="440"
+        MinHeight="480"
+        ShowInTaskbar="True"
+        WindowStartupLocation="CenterScreen"
+        Background="#2B1B17"
+        Foreground="#F2DEC4"
+        FontFamily="Segoe UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/CozyHouse.App;component/Productivity/CozyToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <Style x:Key="CozyPasswordBoxStyle" TargetType="PasswordBox">
+                <Setter Property="Background" Value="{StaticResource CozyBackgroundBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource CozyTextBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource CozyBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CaretBrush" Value="{StaticResource CozyAccentBrush}" />
+                <Setter Property="SelectionBrush" Value="{StaticResource CozyHoverBrush}" />
+                <Setter Property="Padding" Value="7,4" />
+                <Setter Property="FontFamily" Value="Segoe UI" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="PasswordBox">
+                            <Border x:Name="InputBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="3"
+                                    SnapsToDevicePixels="True">
+                                <ScrollViewer x:Name="PART_ContentHost"
+                                              Focusable="False"
+                                              HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollBarVisibility="Hidden"
+                                              Margin="{TemplateBinding Padding}" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="InputBorder" Property="BorderBrush" Value="{StaticResource CozySubtleBorderBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="InputBorder" Property="BorderBrush" Value="{StaticResource CozyAccentBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Foreground" Value="{StaticResource CozyDisabledTextBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="SectionCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{StaticResource CozySurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource CozyBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="12,10" />
+                <Setter Property="Margin" Value="0,0,0,10" />
+            </Style>
+
+            <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{StaticResource CozyAccentBrush}" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+            </Style>
+
+            <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="Foreground" Value="{StaticResource CozyMutedTextBrush}" />
+                <Setter Property="Margin" Value="0,0,0,3" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="12,10,12,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Compact header -->
+        <StackPanel Grid.Row="0" Margin="2,0,2,8">
+            <TextBlock Text="Pengaturan"
+                       FontSize="15"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource CozyTextBrush}" />
+            <TextBlock Text="Tampilan rumah, koneksi Cloud AI, dan kepribadian karakter."
+                       FontSize="11"
+                       Foreground="{StaticResource CozyMutedTextBrush}"
+                       Margin="0,2,0,0" />
+        </StackPanel>
+
+        <!-- Scrollable sections -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Margin="0,0,0,8"
+                      Padding="0,0,2,0">
+            <StackPanel>
+                <!-- 1. Tampilan & Audio -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Tampilan &amp; Audio"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock Text="Skala jendela overlay"
+                                   Style="{StaticResource FieldLabelStyle}" />
+
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button x:Name="Scale1Button"
+                                    Content="1x"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinWidth="44"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Tag="Unselected"
+                                    Click="Scale1Button_Click" />
+                            <Button x:Name="Scale2Button"
+                                    Content="2x"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinWidth="44"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Tag="Unselected"
+                                    Click="Scale2Button_Click" />
+                            <Button x:Name="Scale3Button"
+                                    Content="3x"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinWidth="44"
+                                    Padding="10,4"
+                                    Margin="0,0,10,4"
+                                    Tag="Unselected"
+                                    Click="Scale3Button_Click" />
+                            <Button x:Name="ResetPositionButton"
+                                    Content="Reset Posisi di Atas Taskbar"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,0,4"
+                                    Click="ResetPositionButton_Click" />
+                        </WrapPanel>
+
+                        <CheckBox x:Name="MuteNotificationsCheckBox"
+                                  Content="Bisukan suara notifikasi belajar"
+                                  Style="{StaticResource CozyCheckBoxStyle}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 2. Koneksi Cloud AI -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Koneksi Cloud AI"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock Text="Provider"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox x:Name="ProviderComboBox"
+                                  Style="{StaticResource CozyComboBoxStyle}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Value"
+                                  Margin="0,0,0,8"
+                                  SelectionChanged="ProviderComboBox_SelectionChanged" />
+
+                        <TextBlock Text="Endpoint URL"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="EndpointUrlTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 TextChanged="EndpointUrlTextBox_TextChanged" />
+                        <TextBlock x:Name="EndpointHintText"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0" />
+                        <Border x:Name="EndpointErrorBorder"
+                                Background="{StaticResource CozyDangerSurfaceBrush}"
+                                BorderBrush="{StaticResource CozyDangerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="7,4"
+                                Margin="0,4,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="EndpointErrorText"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <TextBlock Text="Nama Model"
+                                   Style="{StaticResource FieldLabelStyle}"
+                                   Margin="0,8,0,3" />
+                        <TextBox x:Name="ModelNameTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}" />
+                        <TextBlock x:Name="ModelHintText"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,8" />
+
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="API Key (input selalu kosong untuk keamanan)"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyMutedTextBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Border x:Name="ApiKeyStatusBadge"
+                                    Grid.Column="1"
+                                    Background="{StaticResource CozyBackgroundBrush}"
+                                    BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="9"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="ApiKeyStatusText"
+                                           Text="Belum diisi"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                            </Border>
+                        </Grid>
+
+                        <PasswordBox x:Name="ApiKeyPasswordBox"
+                                     Style="{StaticResource CozyPasswordBoxStyle}"
+                                     Margin="0,0,0,8" />
+
+                        <WrapPanel>
+                            <Button x:Name="SaveKeyButton"
+                                    Content="Simpan Key"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="SaveKeyButton_Click" />
+                            <Button x:Name="DeleteKeyButton"
+                                    Content="Hapus Key"
+                                    Style="{StaticResource DangerButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="DeleteKeyButton_Click" />
+                            <Button x:Name="TestConnectionButton"
+                                    Content="Tes Koneksi"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,0,4"
+                                    Click="TestConnectionButton_Click" />
+                        </WrapPanel>
+
+                        <Border x:Name="ConnectionStatusBorder"
+                                Background="{StaticResource CozyBackgroundBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="8,5"
+                                Margin="0,4,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="ConnectionStatusText"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. Kepribadian Karakter -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Kepribadian Karakter"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock Text="Nama Karakter"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="CharacterNameTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 MaxLength="60"
+                                 Margin="0,0,0,8" />
+
+                        <TextBlock Text="Sapaan"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="GreetingTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 MaxLength="200"
+                                 Margin="0,0,0,8" />
+
+                        <TextBlock Text="System Prompt"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="SystemPromptTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalContentAlignment="Top"
+                                 MinHeight="72"
+                                 MaxHeight="132"
+                                 Padding="7,6"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. Lokasi Data -->
+                <Border Style="{StaticResource SectionCardStyle}"
+                        Margin="0,0,0,2">
+                    <StackPanel>
+                        <TextBlock Text="Lokasi Data"
+                                   Style="{StaticResource SectionTitleStyle}" />
+                        <TextBlock Text="Folder database SQLite dan file API key terenkripsi (hanya-baca):"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="DataLocationTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 IsReadOnly="True"
+                                 Foreground="{StaticResource CozyMutedTextBrush}"
+                                 ToolTip="Lokasi penyimpanan data aplikasi" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Inline status / error banner -->
+        <Border x:Name="StatusBannerBorder"
+                Grid.Row="2"
+                Background="{StaticResource CozyDangerSurfaceBrush}"
+                BorderBrush="{StaticResource CozyDangerBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="9,6"
+                Margin="0,0,0,8"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusBannerText"
+                           Grid.Column="0"
+                           FontSize="11.5"
+                           Foreground="{StaticResource CozyTextBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,6,0" />
+                <Button x:Name="DismissBannerButton"
+                        Grid.Column="1"
+                        Content="Tutup"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        FontSize="10.5"
+                        Padding="6,2"
+                        VerticalAlignment="Center"
+                        Click="DismissBannerButton_Click" />
+            </Grid>
+        </Border>
+
+        <!-- Footer buttons -->
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button x:Name="SaveSettingsButton"
+                    Content="Simpan Pengaturan"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    Padding="14,6"
+                    Margin="0,0,8,0"
+                    Click="SaveSettingsButton_Click" />
+            <Button x:Name="CloseButton"
+                    Content="Tutup"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    IsCancel="True"
+                    Padding="14,6"
+                    Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>
