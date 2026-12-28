@@ -503,15 +503,62 @@ public partial class FocusAndTasksWindow : Window
     private void BreakButton_Click(object sender, RoutedEventArgs e)
     {
         StudyTimerSnapshot snapshot = _timerService.GetSnapshot();
-        _statusMessage = null;
 
-        if (snapshot.Phase is StudyPhase.Focus or StudyPhase.Paused && snapshot.IsCountUp)
+        if (snapshot.Phase is StudyPhase.Focus or StudyPhase.Paused)
         {
-            int actualMinutes = (int)Math.Clamp(snapshot.Elapsed.Ticks / TimeSpan.TicksPerMinute, 0L, int.MaxValue);
-            _timerService.StartBreak(StudyTimerService.CalculateFlowtimeBreakMinutes(actualMinutes));
+            if (snapshot.IsCountUp)
+            {
+                StudySessionRecord? saved = _timerService.StopAndSaveFocus();
+                _statusMessage = null;
+                _timerService.StartBreak();
+                if (saved is not null)
+                {
+                    RefreshFocusSummary();
+                    RefreshRecentSessions();
+                }
+            }
+            else
+            {
+                MessageBoxResult choice = MessageBox.Show(
+                    this,
+                    "Sesi fokus belum selesai. Simpan progres sebelum istirahat?",
+                    "Mulai Istirahat",
+                    MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question);
+
+                if (choice == MessageBoxResult.Cancel)
+                {
+                    return;
+                }
+
+                if (choice == MessageBoxResult.Yes)
+                {
+                    StudySessionRecord? saved = _timerService.StopAndSaveFocus();
+                    _statusMessage = null;
+                    _timerService.StartBreak();
+                    if (saved is not null)
+                    {
+                        RefreshFocusSummary();
+                        RefreshRecentSessions();
+                    }
+                }
+                else
+                {
+                    _statusMessage = null;
+                    _timerService.StartBreak();
+                }
+            }
+        }
+        else if (snapshot.Phase == StudyPhase.Idle
+                 || (snapshot.Phase == StudyPhase.Completed && _selectedTechnique != snapshot.Technique))
+        {
+            StudyPreset selectedPreset = GetPreset(_selectedTechnique);
+            _statusMessage = null;
+            _timerService.StartBreak(Math.Max(1, selectedPreset.BreakMinutes));
         }
         else
         {
+            _statusMessage = null;
             _timerService.StartBreak();
         }
 
