@@ -525,8 +525,12 @@ public partial class AiChatWindow : Window
             if (result.IsSuccess && result.Value is not null)
             {
                 UpdateApiStatusVisual(_isApiKeyConfigured?.Invoke() ?? true);
-                MessageTextBox.Clear();
-                UpdateMessagePlaceholder();
+                if (string.Equals(MessageTextBox.Text.Trim(), goalText, StringComparison.Ordinal))
+                {
+                    MessageTextBox.Clear();
+                    UpdateMessagePlaceholder();
+                }
+
                 ShowTaskPreview(result.Value);
             }
             else
