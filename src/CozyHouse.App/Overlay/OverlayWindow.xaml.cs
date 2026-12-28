@@ -104,6 +104,7 @@ public partial class OverlayWindow : Window
 
     public event EventHandler<int>? ScaleChanged;
     public event EventHandler<bool>? HiddenStateChanged;
+    public event EventHandler<string>? ToolRequested;
 
     public bool IsHidden => _isHidden;
     public int CurrentScale => _currentScale;
@@ -204,6 +205,53 @@ public partial class OverlayWindow : Window
         }
 
         HiddenStateChanged?.Invoke(this, hidden);
+    }
+
+    public void SetCharacterFocusMode(bool active)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetCharacterFocusMode(active));
+            return;
+        }
+
+        _engine.SetFocusMode(active);
+        _lastObservedCharacterRoom = _engine.CharacterRoom;
+        UpdateRoomTabsUi();
+
+        if (!_isHidden)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
+
+    public void ShowNotificationBubble(string message)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ShowNotificationBubble(message));
+            return;
+        }
+
+        _speechBubbleText = message;
+        _speechBubbleRemainingSeconds = SpeechBubbleDurationSeconds;
+
+        if (!_isHidden)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
     }
 
     public void AllowClose() => _allowClose = true;
@@ -406,13 +454,7 @@ public partial class OverlayWindow : Window
         RenderCurrentFrame();
     }
 
-    private void ShowSpeechBubble(string message)
-    {
-        _speechBubbleText = message;
-        _speechBubbleRemainingSeconds = SpeechBubbleDurationSeconds;
-        RegisterInteraction();
-        RenderCurrentFrame();
-    }
+    private void ShowSpeechBubble(string message) => ShowNotificationBubble(message);
 
     private void BeginDragMove()
     {
@@ -503,7 +545,13 @@ public partial class OverlayWindow : Window
                 break;
 
             case HitTargetKind.Furniture:
-                if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
+                if (hit.TargetId is "bookshelf" or "study_desk" or "note_board" or "wall_clock")
+                {
+                    RegisterInteraction();
+                    ToolRequested?.Invoke(this, hit.TargetId);
+                    e.Handled = true;
+                }
+                else if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
                 {
                     ShowSpeechBubble(hit.PlaceholderMessage);
                     e.Handled = true;
@@ -535,10 +583,15 @@ public partial class OverlayWindow : Window
     private void BedroomTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Bedroom);
     private void GardenTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Garden);
 
-    private void FocusButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Mode Fokus hadir di M2.");
+    private void FocusButton_Click(object sender, RoutedEventArgs e)
+    {
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "focus");
+    }
+
     private void ChatButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Chat AI hadir di M3.");
     private void ShopButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Toko dekorasi hadir di M4.");
     private void DecorButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Mode Dekor hadir di M4.");
-    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Pengaturan hadir di M2.");
+    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Pengaturan hadir di M3.");
     private void HideButton_Click(object sender, RoutedEventArgs e) => SetHiddenState(true);
 }
