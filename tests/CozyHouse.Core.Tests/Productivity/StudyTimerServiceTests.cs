@@ -375,6 +375,56 @@ public sealed class StudyTimerServiceTests : IDisposable
         Assert.Equal("curr-2", recent[1].Id);
     }
 
+    [Fact]
+    public void CompleteFocus_RollsBackSessionWhenCoinLedgerInsertFails_AndRecoversWithoutDuplicate()
+    {
+        using (var connection = _db.OpenConnection())
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TRIGGER fail_coin_ledger_insert
+                BEFORE INSERT ON coin_ledger
+                BEGIN
+                    SELECT RAISE(ABORT, 'simulated ledger failure');
+                END;
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        int focusCompletedCount = 0;
+        _service.FocusCompleted += (_, _) => focusCompletedCount++;
+
+        var startedAt = _clock.Now;
+        _service.StartFocus(StudyTechnique.Pomodoro);
+        _clock.Now = startedAt.AddMinutes(25);
+
+        Assert.Throws<SqliteException>(() => _service.Tick());
+
+        Assert.Empty(_sessions.ListRecent());
+        Assert.Empty(_ledger.ListRecent());
+        Assert.Equal(StudyPhase.Focus, _service.GetSnapshot().Phase);
+        Assert.Equal([true], _focusModeCalls);
+        Assert.Equal(0, focusCompletedCount);
+
+        using (var connection = _db.OpenConnection())
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = "DROP TRIGGER fail_coin_ledger_insert;";
+            cmd.ExecuteNonQuery();
+        }
+
+        var recovered = _service.Tick();
+        Assert.Equal(StudyPhase.Completed, recovered.Phase);
+        Assert.Equal([true, false], _focusModeCalls);
+        Assert.Equal(1, focusCompletedCount);
+
+        var saved = Assert.Single(_sessions.ListRecent());
+        var ledgerEntry = Assert.Single(_ledger.ListRecent());
+        Assert.Equal(5, ledgerEntry.Delta);
+        Assert.Equal(CoinLedgerRepository.ReasonStudyBonus, ledgerEntry.Reason);
+        Assert.Equal(saved.Id, ledgerEntry.RefId);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

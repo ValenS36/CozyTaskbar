@@ -11,8 +11,17 @@ public sealed class StudySessionRepository(HouseDatabase database)
 {
     private readonly HouseDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
 
+    internal HouseDatabase Database => _database;
+
     public void Insert(StudySessionRecord record)
     {
+        using var connection = _database.OpenConnection();
+        Insert(connection, null, record);
+    }
+
+    internal void Insert(SqliteConnection connection, SqliteTransaction? transaction, StudySessionRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(record);
         ArgumentException.ThrowIfNullOrWhiteSpace(record.Id);
 
@@ -20,8 +29,8 @@ public sealed class StudySessionRepository(HouseDatabase database)
             ? record.Technique.ToString()
             : nameof(StudyTechnique.Pomodoro);
 
-        using var connection = _database.OpenConnection();
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = """
             INSERT INTO study_sessions (id, technique, planned_minutes, actual_minutes, coins_earned, started_at, ended_at)
             VALUES ($id, $technique, $plannedMinutes, $actualMinutes, $coinsEarned, $startedAt, $endedAt);

@@ -207,10 +207,22 @@ public sealed class StudyTimerService(
             StartedAt: _startedAt,
             EndedAt: now);
 
-        _sessionRepository.Insert(record);
-        if (coinsEarned > 0)
+        using (var connection = _sessionRepository.Database.OpenConnection())
+        using (var transaction = connection.BeginTransaction(deferred: false))
         {
-            _coinLedger.AddEntry(coinsEarned, CoinLedgerRepository.ReasonStudyBonus, record.Id, now);
+            _sessionRepository.Insert(connection, transaction, record);
+            if (coinsEarned > 0)
+            {
+                _coinLedger.AddEntry(
+                    connection,
+                    transaction,
+                    coinsEarned,
+                    CoinLedgerRepository.ReasonStudyBonus,
+                    record.Id,
+                    now);
+            }
+
+            transaction.Commit();
         }
 
         _phase = StudyPhase.Completed;
