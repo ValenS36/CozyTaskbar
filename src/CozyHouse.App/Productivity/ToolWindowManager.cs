@@ -3,6 +3,14 @@ using System.Windows;
 namespace CozyHouse.App.Productivity;
 
 /// <summary>
+/// Allows tool windows with close confirmation prompts to bypass prompting during forced teardown.
+/// </summary>
+public interface IForceClosableWindow
+{
+    void ForceClose();
+}
+
+/// <summary>
 /// Manages on-demand productivity popup windows so at most one instance per tool key
 /// exists at a time and closed windows are released immediately for garbage collection.
 /// </summary>
@@ -81,7 +89,54 @@ public sealed class ToolWindowManager : IDisposable
         return window;
     }
 
-    public void CloseAll()
+    public bool TryCloseKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key) ||
+            !_openWindows.TryGetValue(key, out (Window Window, EventHandler ClosedHandler) entry))
+        {
+            return true;
+        }
+
+        try
+        {
+            entry.Window.Close();
+        }
+        catch (InvalidOperationException)
+        {
+            // Window may already be closed or dispatcher may be shutting down.
+            entry.Window.Closed -= entry.ClosedHandler;
+            RemoveIfCurrent(key, entry.Window);
+            return true;
+        }
+
+        return !(_openWindows.TryGetValue(key, out (Window Window, EventHandler ClosedHandler) current) &&
+            ReferenceEquals(current.Window, entry.Window));
+    }
+
+    public void CloseAll() => CloseAllCore(force: false);
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        CloseAllCore(force: true);
+
+        if (_openWindows.Count > 0)
+        {
+            var residual = _openWindows.Values.ToArray();
+            _openWindows.Clear();
+            foreach ((Window window, EventHandler closedHandler) in residual)
+            {
+                window.Closed -= closedHandler;
+            }
+        }
+    }
+
+    private void CloseAllCore(bool force)
     {
         if (_openWindows.Count == 0)
         {
@@ -93,34 +148,20 @@ public sealed class ToolWindowManager : IDisposable
         {
             try
             {
-                window.Close();
+                if (force && window is IForceClosableWindow forceClosable)
+                {
+                    forceClosable.ForceClose();
+                }
+                else
+                {
+                    window.Close();
+                }
             }
             catch (InvalidOperationException)
             {
                 // Window may already be closed or dispatcher may be shutting down.
                 window.Closed -= closedHandler;
                 RemoveIfCurrent(key, window);
-            }
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        CloseAll();
-
-        if (_openWindows.Count > 0)
-        {
-            var residual = _openWindows.Values.ToArray();
-            _openWindows.Clear();
-            foreach ((Window window, EventHandler closedHandler) in residual)
-            {
-                window.Closed -= closedHandler;
             }
         }
     }

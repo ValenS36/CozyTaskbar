@@ -17,7 +17,7 @@ namespace CozyHouse.App.Productivity;
 /// <summary>
 /// Warm-cozy popup window for managing local Markdown notes with pure WPF FlowDocument preview.
 /// </summary>
-public partial class NotesWindow : Window
+public partial class NotesWindow : Window, IForceClosableWindow
 {
     private const string DefaultFolderName = "Umum";
     private const string AllFoldersLabel = "Semua";
@@ -39,6 +39,7 @@ public partial class NotesWindow : Window
     private bool _isSuppressingUiEvents;
     private bool _hasSyncedOnLoad;
     private bool _isClosed;
+    private bool _forceClose;
 
     public NotesWindow(NotesService notesService)
     {
@@ -58,9 +59,15 @@ public partial class NotesWindow : Window
         UpdateDeleteButtonState();
     }
 
+    public void ForceClose()
+    {
+        _forceClose = true;
+        Close();
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (!_isClosed && !ConfirmSaveOrDiscardIfDirty())
+        if (!_forceClose && !_isClosed && !ConfirmSaveOrDiscardIfDirty())
         {
             e.Cancel = true;
             return;
@@ -429,8 +436,12 @@ public partial class NotesWindow : Window
 
     private void UpdateEditorAvailability()
     {
-        EditorTextBox.IsEnabled = !_noteLoadFailed;
-        SaveButton.IsEnabled = !_noteLoadFailed;
+        bool isEditable = !_noteLoadFailed;
+        TitleTextBox.IsEnabled = isEditable;
+        FolderTextBox.IsEnabled = isEditable;
+        TagsTextBox.IsEnabled = isEditable;
+        EditorTextBox.IsEnabled = isEditable;
+        SaveButton.IsEnabled = isEditable;
     }
 
     private void UpdateDeleteButtonState()

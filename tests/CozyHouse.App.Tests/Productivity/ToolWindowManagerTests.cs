@@ -179,6 +179,82 @@ public class ToolWindowManagerTests
     }
 
     [Fact]
+    public void TryCloseKey_ReturnsTrueWhenAbsentOrClosed_AndFalseWhenCancelledWithoutClosingSiblings()
+    {
+        RunOnSta(() =>
+        {
+            using var manager = new ToolWindowManager();
+            bool cancelNotes = true;
+            bool notesClosed = false;
+            bool focusClosed = false;
+
+            Assert.True(manager.TryCloseKey("notes"));
+
+            manager.ShowOrActivate("notes", () =>
+            {
+                var window = CreateOffscreenWindow();
+                window.Closing += (_, e) =>
+                {
+                    if (cancelNotes)
+                    {
+                        e.Cancel = true;
+                    }
+                };
+                window.Closed += (_, _) => notesClosed = true;
+                return window;
+            });
+
+            manager.ShowOrActivate("focus", () =>
+            {
+                var window = CreateOffscreenWindow();
+                window.Closed += (_, _) => focusClosed = true;
+                return window;
+            });
+
+            Assert.False(manager.TryCloseKey("notes"));
+            Assert.False(notesClosed);
+            Assert.False(focusClosed);
+            Assert.True(manager.IsOpen("notes"));
+            Assert.True(manager.IsOpen("focus"));
+            Assert.Equal(2, manager.OpenCount);
+
+            cancelNotes = false;
+            Assert.True(manager.TryCloseKey("notes"));
+            Assert.True(notesClosed);
+            Assert.False(manager.IsOpen("notes"));
+            Assert.True(manager.IsOpen("focus"));
+
+            manager.CloseAll();
+            Assert.True(focusClosed);
+            Assert.Equal(0, manager.OpenCount);
+        });
+    }
+
+    [Fact]
+    public void Dispose_CallsForceCloseOnForceClosableWindows()
+    {
+        RunOnSta(() =>
+        {
+            var manager = new ToolWindowManager();
+            bool closed = false;
+            int forceCloseCalls = 0;
+
+            manager.ShowOrActivate("notes", () =>
+            {
+                var window = new ForceClosableTestWindow(() => forceCloseCalls++);
+                window.Closed += (_, _) => closed = true;
+                return window;
+            });
+
+            manager.Dispose();
+
+            Assert.Equal(1, forceCloseCalls);
+            Assert.True(closed);
+            Assert.Equal(0, manager.OpenCount);
+        });
+    }
+
+    [Fact]
     public void ShowOrActivate_ValidatesKeyAndFactoryArguments()
     {
         RunOnSta(() =>
@@ -189,6 +265,42 @@ public class ToolWindowManagerTests
             Assert.Throws<ArgumentException>(() => manager.ShowOrActivate("   ", CreateOffscreenWindow));
             Assert.Throws<ArgumentNullException>(() => manager.ShowOrActivate<Window>("notes", null!));
         });
+    }
+
+    private sealed class ForceClosableTestWindow : Window, IForceClosableWindow
+    {
+        private readonly Action _onForceClose;
+        private bool _forceClose;
+
+        public ForceClosableTestWindow(Action onForceClose)
+        {
+            _onForceClose = onForceClose;
+            Width = 10;
+            Height = 10;
+            Left = -10000;
+            Top = -10000;
+            WindowStyle = WindowStyle.None;
+            ShowInTaskbar = false;
+            Opacity = 0;
+        }
+
+        public void ForceClose()
+        {
+            _forceClose = true;
+            _onForceClose();
+            Close();
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (!_forceClose)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            base.OnClosing(e);
+        }
     }
 
     private static Window CreateOffscreenWindow() =>

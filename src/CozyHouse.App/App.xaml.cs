@@ -363,8 +363,13 @@ public partial class App : WpfApplication
 
     private void OnExitRequested(object? sender, EventArgs e)
     {
-        if (_toolWindowManager is not null)
+        if (_toolWindowManager is not null && _toolWindowManager.OpenCount > 0)
         {
+            if (!_toolWindowManager.TryCloseKey("notes"))
+            {
+                return;
+            }
+
             _toolWindowManager.CloseAll();
             if (_toolWindowManager.OpenCount > 0)
             {
