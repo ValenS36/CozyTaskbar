@@ -85,7 +85,11 @@ public partial class App : WpfApplication
             CharacterState loadedCharacter = characterStateRepository.Load();
             _aiSettings = _aiSettingsRepository.Load();
             _secretStore = new DpapiSecretStore(DpapiSecretStore.GetDefaultSecretPath());
-            _httpClient = new HttpClient();
+            _httpClient = new HttpClient(new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(15)
+            });
             _aiClientService = new AiClientService(_httpClient, _secretStore);
 
             int scale = ScreenBoundsClamp.NormalizeScale(loadedSettings.Scale);

@@ -411,16 +411,16 @@ public partial class AiChatWindow : Window
 
         HideBanner();
 
-        // Snapshot prior conversation before persisting the new user turn so SendChatAsync
+        // Snapshot prior conversation before sending so SendChatAsync
         // does not include the same message twice in the HTTP payload.
         IReadOnlyList<ChatMessageRecord> priorHistory = _chatRepo.ListRecent(
             _activeCharacterId,
             AiClientService.MaxContextMessages);
 
         DateTimeOffset userTime = _clock.Now;
-        _chatRepo.Append(_activeCharacterId, RoleUser, userText, userTime);
+        ChatBubbleViewModel userBubble = CreateBubbleViewModel(isUser: true, userText, userTime);
 
-        _messages.Add(CreateBubbleViewModel(isUser: true, userText, userTime));
+        _messages.Add(userBubble);
         MessageTextBox.Clear();
         UpdateMessagePlaceholder();
         UpdateEmptyStateVisibility();
@@ -447,6 +447,7 @@ public partial class AiChatWindow : Window
             {
                 string replyText = reply.Value.Trim();
                 DateTimeOffset replyTime = _clock.Now;
+                _chatRepo.Append(_activeCharacterId, RoleUser, userText, userTime);
                 _chatRepo.Append(_activeCharacterId, RoleAssistant, replyText, replyTime);
 
                 _messages.Add(CreateBubbleViewModel(isUser: false, replyText, replyTime));
@@ -462,17 +463,22 @@ public partial class AiChatWindow : Window
             }
             else
             {
+                RollbackFailedSend(userBubble, userText);
                 HandleAiFailure(reply.ErrorMessage, "Tidak dapat menerima balasan dari AI.");
             }
         }
         catch (OperationCanceledException)
         {
-            // Window closed or request canceled; nothing to display.
+            if (!_isClosed)
+            {
+                RollbackFailedSend(userBubble, userText);
+            }
         }
         catch (Exception)
         {
             if (!_isClosed)
             {
+                RollbackFailedSend(userBubble, userText);
                 ShowBanner("Terjadi kendala saat menghubungi layanan AI. Silakan coba lagi.", BannerTone.Error);
             }
         }
@@ -483,6 +489,17 @@ public partial class AiChatWindow : Window
             {
                 SetBusyState(false);
             }
+        }
+    }
+
+    private void RollbackFailedSend(ChatBubbleViewModel transientUserBubble, string userText)
+    {
+        _messages.Remove(transientUserBubble);
+        if (string.IsNullOrEmpty(MessageTextBox.Text))
+        {
+            MessageTextBox.Text = userText;
+            MessageTextBox.CaretIndex = userText.Length;
+            UpdateMessagePlaceholder();
         }
     }
 

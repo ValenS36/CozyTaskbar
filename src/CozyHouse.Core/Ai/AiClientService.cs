@@ -479,16 +479,40 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
         IReadOnlyList<ChatMessageRecord> trimmedHistory,
         string userMessage)
     {
-        var contents = new List<object>(trimmedHistory.Count + 1);
+        var turns = new List<(string Role, string Text)>(trimmedHistory.Count + 1);
+
+        void AddTurn(string role, string text)
+        {
+            if (turns.Count == 0 && role == "model")
+            {
+                return;
+            }
+
+            if (turns.Count > 0 && turns[^1].Role == role)
+            {
+                turns[^1] = (role, $"{turns[^1].Text}\n\n{text}");
+            }
+            else
+            {
+                turns.Add((role, text));
+            }
+        }
+
         foreach (ChatMessageRecord item in trimmedHistory)
         {
             string role = string.Equals(item.Role, "assistant", StringComparison.OrdinalIgnoreCase)
                 ? "model"
                 : "user";
-            contents.Add(new { role, parts = new[] { new { text = item.Content } } });
+            AddTurn(role, item.Content);
         }
 
-        contents.Add(new { role = "user", parts = new[] { new { text = userMessage } } });
+        AddTurn("user", userMessage);
+
+        var contents = new List<object>(turns.Count);
+        foreach ((string role, string text) in turns)
+        {
+            contents.Add(new { role, parts = new[] { new { text } } });
+        }
 
         return JsonSerializer.Serialize(new
         {

@@ -231,6 +231,56 @@ public sealed class AiClientServiceTests
         Assert.Equal("Lagi ngapain?", contents[12].GetProperty("parts")[0].GetProperty("text").GetString());
     }
 
+    [Fact]
+    public async Task SendChatAsync_Gemini_DropsLeadingModelTurnsAndMergesConsecutiveSameRoleTurns()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"candidates":[{"content":{"parts":[{"text":"Siap!"}]}}]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            });
+        using var httpClient = new HttpClient(handler);
+        var service = new AiClientService(httpClient, new InMemorySecretStore(TestApiKey));
+
+        var settings = AiSettings.CreateDefault() with
+        {
+            Provider = AiProviderKind.Gemini,
+            EndpointUrl = "https://generativelanguage.googleapis.com",
+            ModelName = "gemini-2.5-flash"
+        };
+        var context = new AiHouseContext(FixedNow, RoomId.Bedroom, CharacterFsmState.Study, settings);
+        List<ChatMessageRecord> history =
+        [
+            new(1, "starter", "assistant", "pembuka-model-1", FixedNow.AddMinutes(-5)),
+            new(2, "starter", "assistant", "pembuka-model-2", FixedNow.AddMinutes(-4)),
+            new(3, "starter", "user", "halo-1", FixedNow.AddMinutes(-3)),
+            new(4, "starter", "user", "halo-2", FixedNow.AddMinutes(-2)),
+            new(5, "starter", "assistant", "jawab-1", FixedNow.AddMinutes(-1)),
+            new(6, "starter", "assistant", "jawab-2", FixedNow.AddSeconds(-30)),
+            new(7, "starter", "user", "pertanyaan-1", FixedNow.AddSeconds(-10))
+        ];
+
+        AiResult<string> result = await service.SendChatAsync(context, history, "pertanyaan-2");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Siap!", result.Value);
+
+        CapturedRequest captured = Assert.Single(handler.Requests);
+        using JsonDocument doc = JsonDocument.Parse(captured.Body);
+        JsonElement contents = doc.RootElement.GetProperty("contents");
+
+        Assert.Equal(3, contents.GetArrayLength());
+        Assert.Equal("user", contents[0].GetProperty("role").GetString());
+        Assert.Equal("halo-1\n\nhalo-2", contents[0].GetProperty("parts")[0].GetProperty("text").GetString());
+        Assert.Equal("model", contents[1].GetProperty("role").GetString());
+        Assert.Equal("jawab-1\n\njawab-2", contents[1].GetProperty("parts")[0].GetProperty("text").GetString());
+        Assert.Equal("user", contents[2].GetProperty("role").GetString());
+        Assert.Equal("pertanyaan-1\n\npertanyaan-2", contents[2].GetProperty("parts")[0].GetProperty("text").GetString());
+    }
+
     [Theory]
     [InlineData(9999, 30)]
     [InlineData(-50, 10)]
