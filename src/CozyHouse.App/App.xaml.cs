@@ -1,12 +1,16 @@
 using System.Diagnostics;
 using System.Media;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CozyHouse.App.Ai;
 using CozyHouse.App.Overlay;
 using CozyHouse.App.Productivity;
 using CozyHouse.App.Rendering;
+using CozyHouse.App.Settings;
+using CozyHouse.Core.Ai;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Persistence;
 using CozyHouse.Core.Productivity;
@@ -26,11 +30,24 @@ public partial class App : WpfApplication
     private OverlayWindow? _overlayWindow;
     private TrayIconController? _trayController;
     private ToolWindowManager? _toolWindowManager;
+    private HouseStateEngine? _engine;
+    private HttpClient? _httpClient;
     private StudyTimerService? _studyTimerService;
     private StudySessionRepository? _studySessionRepository;
+    private CoinLedgerRepository? _coinLedgerRepository;
     private EconomyAndTaskService? _economyAndTaskService;
     private NotesService? _notesService;
     private BookshelfService? _bookshelfService;
+    private AiSettingsRepository? _aiSettingsRepository;
+    private ChatMessageRepository? _chatMessageRepository;
+    private DpapiSecretStore? _secretStore;
+    private AiClientService? _aiClientService;
+    private AiSettings _aiSettings = AiSettings.CreateDefault();
+    private string _activeCharacterId = string.Empty;
+    private AiChatWindow? _openChatWindow;
+    private EventHandler? _openChatClosedHandler;
+    private SettingsWindow? _openSettingsWindow;
+    private EventHandler? _openSettingsClosedHandler;
     private IClock? _clock;
     private string? _coversDirectory;
     private DispatcherTimer? _focusTickTimer;
@@ -53,17 +70,23 @@ public partial class App : WpfApplication
 
             var settingsRepository = new SettingsRepository(database);
             var characterStateRepository = new CharacterStateRepository(database);
-            var coinLedgerRepository = new CoinLedgerRepository(database);
+            _coinLedgerRepository = new CoinLedgerRepository(database);
             var taskRepository = new TaskRepository(database);
             _studySessionRepository = new StudySessionRepository(database);
             var notesRepository = new NotesRepository(database);
             var booksRepository = new BooksRepository(database);
+            _aiSettingsRepository = new AiSettingsRepository(database);
+            _chatMessageRepository = new ChatMessageRepository(database);
 
             var clock = new SystemClock();
             _clock = clock;
 
             OverlaySettings loadedSettings = settingsRepository.Load();
             CharacterState loadedCharacter = characterStateRepository.Load();
+            _aiSettings = _aiSettingsRepository.Load();
+            _secretStore = new DpapiSecretStore(DpapiSecretStore.GetDefaultSecretPath());
+            _httpClient = new HttpClient();
+            _aiClientService = new AiClientService(_httpClient, _secretStore);
 
             int scale = ScreenBoundsClamp.NormalizeScale(loadedSettings.Scale);
             Rect workAreaRect = SystemParameters.WorkArea;
@@ -91,7 +114,8 @@ public partial class App : WpfApplication
                 Scale = scale
             };
 
-            var engine = new HouseStateEngine(
+            _activeCharacterId = clampedSettings.ActiveCharacterId;
+            _engine = new HouseStateEngine(
                 clock,
                 new SystemRandomSource(),
                 clampedSettings.StartRoom,
@@ -100,12 +124,12 @@ public partial class App : WpfApplication
             _economyAndTaskService = new EconomyAndTaskService(
                 database,
                 taskRepository,
-                coinLedgerRepository,
+                _coinLedgerRepository,
                 clock);
             _studyTimerService = new StudyTimerService(
                 clock,
                 _studySessionRepository,
-                coinLedgerRepository,
+                _coinLedgerRepository,
                 active => _overlayWindow?.SetCharacterFocusMode(active));
             _notesService = new NotesService(
                 NotesService.GetDefaultNotesDirectory(),
@@ -123,7 +147,7 @@ public partial class App : WpfApplication
 
             _renderer = new HouseSceneRenderer();
             _overlayWindow = new OverlayWindow(
-                engine,
+                _engine,
                 _renderer,
                 settingsRepository,
                 characterStateRepository,
@@ -221,6 +245,12 @@ public partial class App : WpfApplication
             }
         });
 
+        RunCleanupSafe("detach ai tool window events", () =>
+        {
+            DetachChatWindowEvents();
+            DetachSettingsWindowEvents();
+        });
+
         RunCleanupSafe("dispose tray controller", () =>
         {
             if (_trayController is not null)
@@ -240,6 +270,16 @@ public partial class App : WpfApplication
             {
                 _toolWindowManager.Dispose();
                 _toolWindowManager = null;
+            }
+        });
+
+        RunCleanupSafe("dispose http client", () =>
+        {
+            _aiClientService = null;
+            if (_httpClient is not null)
+            {
+                _httpClient.Dispose();
+                _httpClient = null;
             }
         });
 
@@ -292,8 +332,13 @@ public partial class App : WpfApplication
         PlaySoftNotificationSound();
     }
 
-    private static void PlaySoftNotificationSound()
+    private void PlaySoftNotificationSound()
     {
+        if (_aiSettings.MuteNotifications)
+        {
+            return;
+        }
+
         try
         {
             SystemSounds.Asterisk.Play();
@@ -345,12 +390,155 @@ public partial class App : WpfApplication
                             _studyTimerService,
                             _studySessionRepository,
                             _economyAndTaskService,
-                            _clock));
+                            _clock,
+                            _coinLedgerRepository));
                     window.SelectTab("focus");
                 }
                 break;
+
+            case "chat":
+                OpenChatWindow();
+                break;
+
+            case "settings":
+                OpenSettingsWindow();
+                break;
         }
     }
+
+    private void OpenChatWindow()
+    {
+        if (_toolWindowManager is null ||
+            _aiClientService is null ||
+            _aiSettingsRepository is null ||
+            _chatMessageRepository is null ||
+            _economyAndTaskService is null ||
+            _clock is null ||
+            _secretStore is null ||
+            _engine is null)
+        {
+            return;
+        }
+
+        AiChatWindow window = _toolWindowManager.ShowOrActivate(
+            "chat",
+            () => new AiChatWindow(
+                _aiClientService,
+                _aiSettingsRepository,
+                _chatMessageRepository,
+                _economyAndTaskService,
+                _clock,
+                _activeCharacterId,
+                BuildAiHouseContext,
+                () => _secretStore.HasSecret));
+
+        AttachChatWindowEvents(window);
+    }
+
+    private void AttachChatWindowEvents(AiChatWindow window)
+    {
+        if (ReferenceEquals(_openChatWindow, window))
+        {
+            return;
+        }
+
+        DetachChatWindowEvents();
+        _openChatWindow = window;
+        _openChatClosedHandler = (_, _) => DetachChatWindowEvents();
+        window.CharacterReplied += OnCharacterAiReplied;
+        window.Closed += _openChatClosedHandler;
+    }
+
+    private void DetachChatWindowEvents()
+    {
+        if (_openChatWindow is null)
+        {
+            return;
+        }
+
+        AiChatWindow window = _openChatWindow;
+        EventHandler? closedHandler = _openChatClosedHandler;
+        _openChatWindow = null;
+        _openChatClosedHandler = null;
+
+        window.CharacterReplied -= OnCharacterAiReplied;
+        if (closedHandler is not null)
+        {
+            window.Closed -= closedHandler;
+        }
+    }
+
+    private void OnCharacterAiReplied(object? sender, string summary) =>
+        _overlayWindow?.HandleCharacterAiReply(summary);
+
+    private void OpenSettingsWindow()
+    {
+        if (_toolWindowManager is null ||
+            _aiSettingsRepository is null ||
+            _secretStore is null ||
+            _aiClientService is null ||
+            _overlayWindow is null)
+        {
+            return;
+        }
+
+        SettingsWindow window = _toolWindowManager.ShowOrActivate(
+            "settings",
+            () => new SettingsWindow(
+                _aiSettingsRepository,
+                _secretStore,
+                _aiClientService,
+                _overlayWindow.CurrentScale,
+                scale => _overlayWindow?.SetScale(scale),
+                () => _overlayWindow?.ResetPosition()));
+
+        AttachSettingsWindowEvents(window);
+    }
+
+    private void AttachSettingsWindowEvents(SettingsWindow window)
+    {
+        if (ReferenceEquals(_openSettingsWindow, window))
+        {
+            return;
+        }
+
+        DetachSettingsWindowEvents();
+        _openSettingsWindow = window;
+        _openSettingsClosedHandler = (_, _) => DetachSettingsWindowEvents();
+        window.SettingsSaved += OnSettingsSaved;
+        window.Closed += _openSettingsClosedHandler;
+    }
+
+    private void DetachSettingsWindowEvents()
+    {
+        if (_openSettingsWindow is null)
+        {
+            return;
+        }
+
+        SettingsWindow window = _openSettingsWindow;
+        EventHandler? closedHandler = _openSettingsClosedHandler;
+        _openSettingsWindow = null;
+        _openSettingsClosedHandler = null;
+
+        window.SettingsSaved -= OnSettingsSaved;
+        if (closedHandler is not null)
+        {
+            window.Closed -= closedHandler;
+        }
+    }
+
+    private void OnSettingsSaved(object? sender, AiSettings savedSettings)
+    {
+        _aiSettings = savedSettings;
+        _openChatWindow?.RefreshHeaderState();
+    }
+
+    private AiHouseContext BuildAiHouseContext() => new(
+        LocalNow: _clock?.Now.ToLocalTime() ?? DateTimeOffset.Now,
+        CurrentRoom: _engine?.ActiveViewedRoom ?? RoomId.Bedroom,
+        FsmState: _engine?.CharacterState ?? CharacterFsmState.Idle,
+        Settings: _aiSettings);
 
     private void OnToggleVisibilityRequested(object? sender, EventArgs e) =>
         _overlayWindow?.ToggleHiddenState();
@@ -380,8 +568,11 @@ public partial class App : WpfApplication
         Shutdown();
     }
 
-    private void OnWindowScaleChanged(object? sender, int scale) =>
+    private void OnWindowScaleChanged(object? sender, int scale)
+    {
         _trayController?.UpdateScale(scale);
+        _openSettingsWindow?.UpdateScaleDisplay(scale);
+    }
 
     private void OnWindowHiddenStateChanged(object? sender, bool isHidden) =>
         _trayController?.UpdateHiddenState(isHidden);
