@@ -270,6 +270,13 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
                 rawApiKey);
         }
 
+        if (!IsValidHeaderApiKey(trimmedApiKey))
+        {
+            return Fail<string>(
+                "Format API key tidak valid. Pastikan tidak ada spasi atau karakter tersembunyi.",
+                rawApiKey);
+        }
+
         if (!AiSettings.IsValidEndpoint(settings.EndpointUrl))
         {
             return Fail<string>(
@@ -322,13 +329,22 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
             Content = new StringContent(requestJson, Encoding.UTF8, "application/json")
         };
 
-        if (settings.Provider == AiProviderKind.Gemini)
+        try
         {
-            request.Headers.TryAddWithoutValidation(GeminiApiKeyHeader, trimmedApiKey);
+            if (settings.Provider == AiProviderKind.Gemini)
+            {
+                request.Headers.TryAddWithoutValidation(GeminiApiKeyHeader, trimmedApiKey);
+            }
+            else
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", trimmedApiKey);
+            }
         }
-        else
+        catch (FormatException)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", trimmedApiKey);
+            return Fail<string>(
+                "Format API key tidak valid. Pastikan tidak ada spasi atau karakter tersembunyi.",
+                rawApiKey);
         }
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -491,7 +507,8 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
         try
         {
             using JsonDocument doc = JsonDocument.Parse(responseBody);
-            if (!doc.RootElement.TryGetProperty("choices", out JsonElement choices)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("choices", out JsonElement choices)
                 || choices.ValueKind != JsonValueKind.Array
                 || choices.GetArrayLength() == 0)
             {
@@ -499,7 +516,9 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
             }
 
             JsonElement firstChoice = choices[0];
-            if (!firstChoice.TryGetProperty("message", out JsonElement message)
+            if (firstChoice.ValueKind != JsonValueKind.Object
+                || !firstChoice.TryGetProperty("message", out JsonElement message)
+                || message.ValueKind != JsonValueKind.Object
                 || !message.TryGetProperty("content", out JsonElement content)
                 || content.ValueKind != JsonValueKind.String)
             {
@@ -530,11 +549,17 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
         try
         {
             using JsonDocument doc = JsonDocument.Parse(responseBody);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return Fail<string>("Respons Gemini tidak memiliki kandidat jawaban.", rawApiKey);
+            }
+
             if (!doc.RootElement.TryGetProperty("candidates", out JsonElement candidates)
                 || candidates.ValueKind != JsonValueKind.Array
                 || candidates.GetArrayLength() == 0)
             {
                 if (doc.RootElement.TryGetProperty("promptFeedback", out JsonElement feedback)
+                    && feedback.ValueKind == JsonValueKind.Object
                     && feedback.TryGetProperty("blockReason", out JsonElement blockReason)
                     && blockReason.ValueKind == JsonValueKind.String)
                 {
@@ -545,7 +570,9 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
             }
 
             JsonElement firstCandidate = candidates[0];
-            if (!firstCandidate.TryGetProperty("content", out JsonElement content)
+            if (firstCandidate.ValueKind != JsonValueKind.Object
+                || !firstCandidate.TryGetProperty("content", out JsonElement content)
+                || content.ValueKind != JsonValueKind.Object
                 || !content.TryGetProperty("parts", out JsonElement parts)
                 || parts.ValueKind != JsonValueKind.Array)
             {
@@ -555,6 +582,11 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
             var sb = new StringBuilder();
             foreach (JsonElement part in parts.EnumerateArray())
             {
+                if (part.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
                 if (part.TryGetProperty("thought", out JsonElement isThought)
                     && isThought.ValueKind == JsonValueKind.True)
                 {
@@ -716,6 +748,24 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
         }
 
         return sanitized;
+    }
+
+    private static bool IsValidHeaderApiKey(string key)
+    {
+        if (key.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (char ch in key)
+        {
+            if (ch <= ' ' || ch > '~')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasKeyQueryParameter(string query)

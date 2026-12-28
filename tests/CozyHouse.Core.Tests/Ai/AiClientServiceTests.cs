@@ -527,6 +527,84 @@ public sealed class AiClientServiceTests
         Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
     }
 
+    [Theory]
+    [InlineData(AiProviderKind.OpenAiCompatible, "sk-bad key-123")]
+    [InlineData(AiProviderKind.OpenAiCompatible, "sk-bad\r\nkey-123")]
+    [InlineData(AiProviderKind.Gemini, "AIza-bad key-123")]
+    [InlineData(AiProviderKind.Gemini, "AIza-bad\nkey-123")]
+    [InlineData(AiProviderKind.OpenAiCompatible, "sk-nonascii-\u00e9")]
+    public async Task SendChatAsync_WhenApiKeyHasInvalidHeaderChars_FailsWithoutHttpAndWithoutLeak(
+        AiProviderKind provider,
+        string malformedKey)
+    {
+        var handler = new FakeHttpMessageHandler((_, _) => throw new InvalidOperationException("Should not call HTTP"));
+        using var httpClient = new HttpClient(handler);
+        var service = new AiClientService(httpClient, new InMemorySecretStore(malformedKey));
+        AiSettings settings = provider == AiProviderKind.Gemini
+            ? AiSettings.CreateDefault() with
+            {
+                Provider = AiProviderKind.Gemini,
+                EndpointUrl = "https://generativelanguage.googleapis.com",
+                ModelName = "gemini-2.5-flash"
+            }
+            : AiSettings.CreateDefault() with { ModelName = "gpt-4o-mini" };
+        var context = new AiHouseContext(FixedNow, RoomId.Living, CharacterFsmState.Idle, settings);
+
+        AiResult<string> result = await service.SendChatAsync(context, [], "Halo");
+
+        Assert.False(result.IsSuccess);
+        Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
+        Assert.DoesNotContain(malformedKey, result.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("bad", result.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(AiProviderKind.OpenAiCompatible, "[]")]
+    [InlineData(AiProviderKind.OpenAiCompatible, "null")]
+    [InlineData(AiProviderKind.OpenAiCompatible, """{"choices":[null]}""")]
+    [InlineData(AiProviderKind.OpenAiCompatible, """{"choices":[{"message":null}]}""")]
+    [InlineData(AiProviderKind.Gemini, "[]")]
+    [InlineData(AiProviderKind.Gemini, "null")]
+    [InlineData(AiProviderKind.Gemini, """{"promptFeedback":"bad"}""")]
+    [InlineData(AiProviderKind.Gemini, """{"candidates":[null]}""")]
+    [InlineData(AiProviderKind.Gemini, """{"candidates":[{"content":null}]}""")]
+    [InlineData(AiProviderKind.Gemini, """{"candidates":[{"content":{"parts":[null,"text",{"text":"ok"}]}}]}""")]
+    public async Task SendChatAsync_OnUnexpectedJsonShapes_DoesNotThrow(
+        AiProviderKind provider,
+        string responseJson)
+    {
+        var handler = new FakeHttpMessageHandler((_, _) =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
+            });
+        using var httpClient = new HttpClient(handler);
+        var service = new AiClientService(httpClient, new InMemorySecretStore(TestApiKey));
+        AiSettings settings = provider == AiProviderKind.Gemini
+            ? AiSettings.CreateDefault() with
+            {
+                Provider = AiProviderKind.Gemini,
+                EndpointUrl = "https://generativelanguage.googleapis.com",
+                ModelName = "gemini-2.5-flash"
+            }
+            : AiSettings.CreateDefault() with { ModelName = "gpt-4o-mini" };
+        var context = new AiHouseContext(FixedNow, RoomId.Living, CharacterFsmState.Idle, settings);
+
+        AiResult<string> result = await service.SendChatAsync(context, [], "Halo");
+
+        if (responseJson.Contains("\"ok\"", StringComparison.Ordinal))
+        {
+            Assert.True(result.IsSuccess);
+            Assert.Equal("ok", result.Value);
+        }
+        else
+        {
+            Assert.False(result.IsSuccess);
+            Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
+        }
+    }
+
     private static List<ChatMessageRecord> BuildHistory(int count)
     {
         var list = new List<ChatMessageRecord>(count);
