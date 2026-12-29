@@ -467,9 +467,9 @@ public static class PlaceholderDecorRenderer
         FillRect(canvas, paint, cx - 2, potY - 4, 4, 2, MasterPalette.GardenLeaf);
 
         // Low terracotta planter pot.
-        DrawOutlinedRect(canvas, paint, potX - 1, potY, potW + 2, 2, MasterPalette.FabricCoral);
-        DrawOutlinedRect(canvas, paint, potX, potY + 1, potW, potH - 1, MasterPalette.FabricTerracotta);
-        FillRect(canvas, paint, potX + 2, potY + 2, 2, Math.Max(1, potH - 3), MasterPalette.FabricCoral);
+        DrawOutlinedRect(canvas, paint, potX - 1, potY, potW + 2, 3, MasterPalette.FabricCoral);
+        DrawOutlinedRect(canvas, paint, potX, potY + 2, potW, potH - 2, MasterPalette.FabricTerracotta);
+        FillRect(canvas, paint, potX + 2, potY + 3, 2, Math.Max(1, potH - 4), MasterPalette.FabricCoral);
     }
 
     private static void DrawTableTeaSet(SKCanvas canvas, SKPaint paint, VirtualRect b)
@@ -477,10 +477,10 @@ public static class PlaceholderDecorRenderer
         int bottomY = b.Y + b.Height;
         int trayW = Math.Min(b.Width - 1, 18);
         int trayX = b.X + (b.Width - trayW) / 2;
-        int trayY = bottomY - 2;
+        int trayY = bottomY - 3;
 
         // Wooden serving tray flush on surface.
-        DrawOutlinedRect(canvas, paint, trayX, trayY, trayW, 2, MasterPalette.WoodMid);
+        DrawOutlinedRect(canvas, paint, trayX, trayY, trayW, 3, MasterPalette.WoodMid);
 
         // Plump cream ceramic teapot on the left half of tray.
         int potX = trayX + 2;

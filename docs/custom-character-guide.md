@@ -22,7 +22,7 @@ Simpan paket karakter di bawah `%AppData%\CozyTaskbarHouse\data\characters\`. Un
 ### Animasi Wajib vs Opsional (*Automatic Fallback*)
 
 - **`idle.png` wajib ada.** Jika `character.json` tidak mencantumkan `idle`, filenya tidak ada, atau dimensi PNG lebih kecil dari `frame_width * frames` kali `frame_height`, paket karakter akan ditolak saat pemindaian.
-- **Animasi opsional (`walk`, `cook`, `eat`, `study`, `sleep`, `talk`, `tend_garden`) tidak wajib dibuat semua sejak awal.** Jika entri opsional belum dicantumkan di `character.json`, file PNG belum tersedia, atau ukurannya belum memenuhi syarat, `CharacterPackValidator` otomatis memakai `idle.png` sebagai pengganti (*fallback*) sambil mencatat pesan peringatan ringan.
+- **Animasi opsional (`walk`, `cook`, `eat`, `study`, `sleep`, `talk`) tidak wajib dibuat semua sejak awal.** Jika entri opsional tersebut belum dicantumkan di `character.json`, file PNG belum tersedia, atau ukurannya belum memenuhi syarat, `CharacterPackValidator` otomatis memakai `idle.png` sebagai pengganti (*fallback*) sambil mencatat pesan peringatan ringan. Animasi `tend_garden` juga dapat didefinisikan di `character.json` dan akan divalidasi jika dicantumkan; jika dihilangkan, `ActiveCharacterSpriteSet` langsung memakai `idle` tanpa pesan peringatan.
 
 ## 2. Templat `character.json` Siap Pakai (Raiden Mei)
 

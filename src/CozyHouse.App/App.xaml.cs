@@ -162,6 +162,7 @@ public partial class App : WpfApplication
                 clock);
             _toolWindowManager = new ToolWindowManager();
 
+            _economyAndTaskService.CoinsAwarded += OnTaskCoinsAwarded;
             _studyTimerService.FocusCompleted += OnStudyFocusCompleted;
             _studyTimerService.BreakCompleted += OnStudyBreakCompleted;
 
@@ -255,6 +256,15 @@ public partial class App : WpfApplication
             }
         });
 
+        RunCleanupSafe("detach economy task events", () =>
+        {
+            if (_economyAndTaskService is not null)
+            {
+                _economyAndTaskService.CoinsAwarded -= OnTaskCoinsAwarded;
+                _economyAndTaskService = null;
+            }
+        });
+
         RunCleanupSafe("detach study timer events", () =>
         {
             if (_studyTimerService is not null)
@@ -342,6 +352,23 @@ public partial class App : WpfApplication
         {
             Trace.TraceWarning($"Cleanup step '{stepName}' failed: {ex.Message}");
         }
+    }
+
+    private void OnTaskCoinsAwarded(object? sender, int coins)
+    {
+        if (coins <= 0)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnTaskCoinsAwarded(sender, coins));
+            return;
+        }
+
+        _openShopDecorWindow?.RefreshState();
+        _openChatWindow?.RefreshHeaderState();
     }
 
     private void OnFocusTimerTick(object? sender, EventArgs e) =>

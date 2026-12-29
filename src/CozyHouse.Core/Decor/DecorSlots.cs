@@ -54,8 +54,8 @@ public static class DecorSlots
                 new DecorSlot("kitchen_wall_right", "Dinding Kanan", RoomId.Kitchen, DecorLayer.Wall, new VirtualRect(216, 21, 44, 20), WallZIndex),
                 new DecorSlot("kitchen_floor_mid", "Lantai Tengah", RoomId.Kitchen, DecorLayer.Floor, new VirtualRect(126, 60, 32, 30), FloorZIndex),
                 new DecorSlot("kitchen_floor_right", "Sudut Kanan", RoomId.Kitchen, DecorLayer.Floor, new VirtualRect(288, 60, 32, 30), FloorZIndex),
-                new DecorSlot("kitchen_table_left", "Meja Makan Kiri", RoomId.Kitchen, DecorLayer.Tabletop, new VirtualRect(198, 42, 22, 18), TabletopZIndex),
-                new DecorSlot("kitchen_table_right", "Meja Makan Kanan", RoomId.Kitchen, DecorLayer.Tabletop, new VirtualRect(242, 42, 22, 18), TabletopZIndex)
+                new DecorSlot("kitchen_table_left", "Meja Makan Kiri", RoomId.Kitchen, DecorLayer.Tabletop, new VirtualRect(198, 49, 22, 18), TabletopZIndex),
+                new DecorSlot("kitchen_table_right", "Meja Makan Kanan", RoomId.Kitchen, DecorLayer.Tabletop, new VirtualRect(242, 49, 22, 18), TabletopZIndex)
             ]),
             [RoomId.Living] = Array.AsReadOnly(
             [
@@ -74,8 +74,8 @@ public static class DecorSlots
                 new DecorSlot("bedroom_wall_bed", "Dinding Atas Kasur", RoomId.Bedroom, DecorLayer.Wall, new VirtualRect(242, 22, 54, 28), WallZIndex),
                 new DecorSlot("bedroom_floor_left", "Lantai Tengah", RoomId.Bedroom, DecorLayer.Floor, new VirtualRect(82, 62, 34, 28), FloorZIndex),
                 new DecorSlot("bedroom_floor_right", "Samping Kasur", RoomId.Bedroom, DecorLayer.Floor, new VirtualRect(194, 62, 34, 28), FloorZIndex),
-                new DecorSlot("bedroom_desk_left", "Meja Belajar Kiri", RoomId.Bedroom, DecorLayer.Tabletop, new VirtualRect(126, 40, 20, 16), TabletopZIndex),
-                new DecorSlot("bedroom_desk_right", "Meja Belajar Kanan", RoomId.Bedroom, DecorLayer.Tabletop, new VirtualRect(169, 40, 19, 16), TabletopZIndex)
+                new DecorSlot("bedroom_desk_left", "Meja Belajar Kiri", RoomId.Bedroom, DecorLayer.Tabletop, new VirtualRect(126, 50, 20, 16), TabletopZIndex),
+                new DecorSlot("bedroom_desk_right", "Meja Belajar Kanan", RoomId.Bedroom, DecorLayer.Tabletop, new VirtualRect(169, 50, 19, 16), TabletopZIndex)
             ]),
             [RoomId.Garden] = Array.AsReadOnly(
             [

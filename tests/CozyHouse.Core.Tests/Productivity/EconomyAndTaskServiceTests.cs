@@ -222,6 +222,37 @@ public sealed class EconomyAndTaskServiceTests : IDisposable
         Assert.Single(_ledger.ListRecent());
     }
 
+    [Fact]
+    public void CompleteTask_RaisesCoinsAwardedOnlyWhenPositiveCoinsCommitted()
+    {
+        var awarded = new List<int>();
+        _service.CoinsAwarded += (_, coins) => awarded.Add(coins);
+
+        var manual = _service.CreateManualTask("Manual");
+        Assert.Equal(0, _service.CompleteTask(manual.Id));
+        Assert.Empty(awarded);
+
+        var ai = _service.CreateAiTask("AI", "", "Kerja", TaskDifficulty.Easy, 25);
+        Assert.Equal(25, _service.CompleteTask(ai.Id));
+        Assert.Equal(0, _service.CompleteTask(ai.Id));
+        Assert.Equal([25], awarded);
+        Assert.Equal(25, _service.GetCoinBalance());
+
+        for (int i = 0; i < 4; i++)
+        {
+            var t = _service.CreateAiTask($"Cap {i}", "", "Kerja", TaskDifficulty.Hard, 100);
+            _service.CompleteTask(t.Id);
+        }
+
+        var partial = _service.CreateAiTask("Partial", "", "Kerja", TaskDifficulty.Hard, 100);
+        Assert.Equal(75, _service.CompleteTask(partial.Id));
+
+        var zeroOverCap = _service.CreateAiTask("OverCap", "", "Kerja", TaskDifficulty.Hard, 50);
+        Assert.Equal(0, _service.CompleteTask(zeroOverCap.Id));
+
+        Assert.Equal([25, 100, 100, 100, 100, 75], awarded);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();
