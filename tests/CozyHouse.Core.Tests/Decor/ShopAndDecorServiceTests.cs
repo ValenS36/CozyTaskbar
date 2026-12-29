@@ -235,6 +235,31 @@ public sealed class ShopAndDecorServiceTests : IDisposable
         Assert.False(_service.PlaceItem(RoomId.Bedroom, bedroomTableSlot, "table_candle_jar").IsSuccess);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-15)]
+    public void BuyItem_RejectsNonPositiveCorruptedPriceWithoutMutatingDb(int invalidPrice)
+    {
+        _decorRepo.SeedDefaultCatalog();
+        _coinLedger.AddEntry(50, CoinLedgerRepository.ReasonAiTask, "seed-price-guard", _clock.Now);
+
+        using (var conn = _db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "UPDATE shop_catalog SET price_coins = $price WHERE item_id = 'table_ceramic_mug';";
+            cmd.Parameters.AddWithValue("$price", invalidPrice);
+            cmd.ExecuteNonQuery();
+        }
+
+        DecorOperationResult result = _service.BuyItem("table_ceramic_mug");
+
+        Assert.False(result.IsSuccess);
+        Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));
+        Assert.Equal(50, _service.GetCoinBalance());
+        Assert.Empty(_decorRepo.ListInventory());
+        Assert.Single(_coinLedger.ListRecent(10));
+    }
+
     [Fact]
     public void DecorSlots_AllRoomsHaveRequiredLayersAndStayInsideInteriorBounds()
     {
@@ -249,8 +274,9 @@ public sealed class ShopAndDecorServiceTests : IDisposable
 
             Assert.Equal(slots.Count, slots.Select(s => s.SlotId).Distinct(StringComparer.Ordinal).Count());
 
-            foreach (DecorSlot slot in slots)
+            for (int i = 0; i < slots.Count; i++)
             {
+                DecorSlot slot = slots[i];
                 Assert.Equal(room, slot.RoomId);
                 Assert.False(string.IsNullOrWhiteSpace(slot.Label));
                 Assert.True(slot.Bounds.Width > 0 && slot.Bounds.Height > 0);
@@ -261,11 +287,32 @@ public sealed class ShopAndDecorServiceTests : IDisposable
                 Assert.True(slot.Bounds.Y >= 14, $"{slot.SlotId} Y={slot.Bounds.Y} < 14");
                 Assert.True(slot.Bounds.Y + slot.Bounds.Height <= 90, $"{slot.SlotId} Bottom={slot.Bounds.Y + slot.Bounds.Height} > 90");
 
+                // Indoor wall slots sit below the 3 px ceiling cornice beam (y = 18..20).
+                if (room != RoomId.Garden && slot.Layer == DecorLayer.Wall)
+                {
+                    Assert.True(slot.Bounds.Y >= 21, $"{slot.SlotId} Y={slot.Bounds.Y} < 21");
+                }
+
                 Assert.Same(slot, DecorSlots.FindSlot(room, slot.SlotId));
+
+                for (int j = i + 1; j < slots.Count; j++)
+                {
+                    DecorSlot other = slots[j];
+                    bool overlaps =
+                        slot.Bounds.X < other.Bounds.X + other.Bounds.Width &&
+                        slot.Bounds.X + slot.Bounds.Width > other.Bounds.X &&
+                        slot.Bounds.Y < other.Bounds.Y + other.Bounds.Height &&
+                        slot.Bounds.Y + slot.Bounds.Height > other.Bounds.Y;
+                    Assert.False(overlaps, $"Slots {slot.SlotId} and {other.SlotId} overlap in {room}.");
+                }
             }
 
             Assert.Null(DecorSlots.FindSlot(room, "unknown_slot"));
         }
+
+        Assert.Equal(new VirtualRect(284, 56, 24, 16), DecorSlots.FindSlot(RoomId.Living, "living_table_side")!.Bounds);
+        Assert.Equal(new VirtualRect(84, 36, 28, 16), DecorSlots.FindSlot(RoomId.Living, "living_window_sill")!.Bounds);
+        Assert.Equal(new VirtualRect(232, 52, 28, 16), DecorSlots.FindSlot(RoomId.Garden, "garden_table_ledge")!.Bounds);
     }
 
     public void Dispose()

@@ -34,6 +34,11 @@ public sealed class ShopAndDecorService(
             return new DecorOperationResult(false, "Item katalog tidak ditemukan.");
         }
 
+        if (item.PriceCoins <= 0)
+        {
+            return new DecorOperationResult(false, "Harga item tidak valid.");
+        }
+
         int balance = _coinLedger.GetBalance(connection, transaction);
         if (balance < item.PriceCoins)
         {
