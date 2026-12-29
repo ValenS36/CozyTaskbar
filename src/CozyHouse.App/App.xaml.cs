@@ -6,11 +6,14 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CozyHouse.App.Ai;
+using CozyHouse.App.Decor;
 using CozyHouse.App.Overlay;
 using CozyHouse.App.Productivity;
 using CozyHouse.App.Rendering;
 using CozyHouse.App.Settings;
 using CozyHouse.Core.Ai;
+using CozyHouse.Core.Characters;
+using CozyHouse.Core.Decor;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Persistence;
 using CozyHouse.Core.Productivity;
@@ -35,6 +38,8 @@ public partial class App : WpfApplication
     private StudyTimerService? _studyTimerService;
     private StudySessionRepository? _studySessionRepository;
     private CoinLedgerRepository? _coinLedgerRepository;
+    private DecorRepository? _decorRepository;
+    private ShopAndDecorService? _shopAndDecorService;
     private EconomyAndTaskService? _economyAndTaskService;
     private NotesService? _notesService;
     private BookshelfService? _bookshelfService;
@@ -44,10 +49,13 @@ public partial class App : WpfApplication
     private AiClientService? _aiClientService;
     private AiSettings _aiSettings = AiSettings.CreateDefault();
     private string _activeCharacterId = string.Empty;
+    private string _charactersDirectory = string.Empty;
     private AiChatWindow? _openChatWindow;
     private EventHandler? _openChatClosedHandler;
     private SettingsWindow? _openSettingsWindow;
     private EventHandler? _openSettingsClosedHandler;
+    private ShopAndDecorWindow? _openShopDecorWindow;
+    private EventHandler? _openShopDecorClosedHandler;
     private IClock? _clock;
     private string? _coversDirectory;
     private DispatcherTimer? _focusTickTimer;
@@ -71,6 +79,8 @@ public partial class App : WpfApplication
             var settingsRepository = new SettingsRepository(database);
             var characterStateRepository = new CharacterStateRepository(database);
             _coinLedgerRepository = new CoinLedgerRepository(database);
+            _decorRepository = new DecorRepository(database);
+            _decorRepository.SeedDefaultCatalog();
             var taskRepository = new TaskRepository(database);
             _studySessionRepository = new StudySessionRepository(database);
             var notesRepository = new NotesRepository(database);
@@ -80,6 +90,7 @@ public partial class App : WpfApplication
 
             var clock = new SystemClock();
             _clock = clock;
+            _charactersDirectory = CharacterPackScanner.GetDefaultCharactersDirectory();
 
             OverlaySettings loadedSettings = settingsRepository.Load();
             CharacterState loadedCharacter = characterStateRepository.Load();
@@ -130,6 +141,11 @@ public partial class App : WpfApplication
                 taskRepository,
                 _coinLedgerRepository,
                 clock);
+            _shopAndDecorService = new ShopAndDecorService(
+                database,
+                _decorRepository,
+                _coinLedgerRepository,
+                clock);
             _studyTimerService = new StudyTimerService(
                 clock,
                 _studySessionRepository,
@@ -156,6 +172,14 @@ public partial class App : WpfApplication
                 settingsRepository,
                 characterStateRepository,
                 clampedSettings);
+
+            foreach (RoomId room in Enum.GetValues<RoomId>())
+            {
+                _overlayWindow.SetRoomDecor(room, _decorRepository.ListPlacedItems(room));
+            }
+
+            LoadInitialActiveCharacter();
+
             _trayController = new TrayIconController(clampedSettings.Scale);
 
             _trayController.ToggleVisibilityRequested += OnToggleVisibilityRequested;
@@ -253,6 +277,7 @@ public partial class App : WpfApplication
         {
             DetachChatWindowEvents();
             DetachSettingsWindowEvents();
+            DetachShopDecorWindowEvents();
         });
 
         RunCleanupSafe("dispose tray controller", () =>
@@ -295,6 +320,7 @@ public partial class App : WpfApplication
                 _overlayWindow.HiddenStateChanged -= OnWindowHiddenStateChanged;
                 _overlayWindow.AllowClose();
                 _overlayWindow.Close();
+                _overlayWindow.DisposeActiveCharacterSpriteSet();
                 _overlayWindow = null;
             }
         });
@@ -327,6 +353,10 @@ public partial class App : WpfApplication
             ? $"Sesi fokus selesai! +{record.CoinsEarned} koin."
             : "Sesi fokus selesai!";
         _overlayWindow?.ShowNotificationBubble(message);
+        if (record.CoinsEarned > 0)
+        {
+            _openShopDecorWindow?.RefreshState();
+        }
         PlaySoftNotificationSound();
     }
 
@@ -402,6 +432,14 @@ public partial class App : WpfApplication
 
             case "chat":
                 OpenChatWindow();
+                break;
+
+            case "shop":
+                OpenShopAndDecorWindow("shop");
+                break;
+
+            case "decor":
+                OpenShopAndDecorWindow("decor");
                 break;
 
             case "settings":
@@ -494,9 +532,158 @@ public partial class App : WpfApplication
                 _aiClientService,
                 _overlayWindow.CurrentScale,
                 scale => _overlayWindow?.SetScale(scale),
-                () => _overlayWindow?.ResetPosition()));
+                () => _overlayWindow?.ResetPosition(),
+                _activeCharacterId,
+                _charactersDirectory,
+                HandleCharacterSelected));
 
         AttachSettingsWindowEvents(window);
+    }
+
+    private void OpenShopAndDecorWindow(string initialTab)
+    {
+        if (_toolWindowManager is null ||
+            _shopAndDecorService is null ||
+            _decorRepository is null ||
+            _engine is null)
+        {
+            return;
+        }
+
+        ShopAndDecorWindow window = _toolWindowManager.ShowOrActivate(
+            "shop_decor",
+            () => new ShopAndDecorWindow(
+                _shopAndDecorService,
+                _decorRepository,
+                _engine.ActiveViewedRoom,
+                OnRoomDecorChanged));
+
+        AttachShopDecorWindowEvents(window);
+        window.SelectTab(initialTab);
+    }
+
+    private void AttachShopDecorWindowEvents(ShopAndDecorWindow window)
+    {
+        if (ReferenceEquals(_openShopDecorWindow, window))
+        {
+            return;
+        }
+
+        DetachShopDecorWindowEvents();
+        _openShopDecorWindow = window;
+        _openShopDecorClosedHandler = (_, _) => DetachShopDecorWindowEvents();
+        window.Closed += _openShopDecorClosedHandler;
+    }
+
+    private void DetachShopDecorWindowEvents()
+    {
+        if (_openShopDecorWindow is null)
+        {
+            return;
+        }
+
+        ShopAndDecorWindow window = _openShopDecorWindow;
+        EventHandler? closedHandler = _openShopDecorClosedHandler;
+        _openShopDecorWindow = null;
+        _openShopDecorClosedHandler = null;
+
+        if (closedHandler is not null)
+        {
+            window.Closed -= closedHandler;
+        }
+    }
+
+    private void OnRoomDecorChanged(RoomId room)
+    {
+        if (_decorRepository is null || _overlayWindow is null)
+        {
+            return;
+        }
+
+        _overlayWindow.SetRoomDecor(room, _decorRepository.ListPlacedItems(room));
+    }
+
+    private void LoadInitialActiveCharacter()
+    {
+        if (_overlayWindow is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_activeCharacterId) ||
+            string.Equals(_activeCharacterId, CharacterPackValidator.StarterCharacterId, StringComparison.Ordinal))
+        {
+            _activeCharacterId = CharacterPackValidator.StarterCharacterId;
+            return;
+        }
+
+        ActiveCharacterSpriteSet? spriteSet = TryLoadCharacterSpriteSet(_activeCharacterId, out string? errorMessage);
+        if (spriteSet is not null)
+        {
+            _overlayWindow.SetActiveCharacterSpriteSet(spriteSet);
+            return;
+        }
+
+        Trace.TraceWarning(
+            $"Failed to load saved custom character '{_activeCharacterId}', falling back to starter: {errorMessage}");
+        _activeCharacterId = CharacterPackValidator.StarterCharacterId;
+        _overlayWindow.SetActiveCharacterId(_activeCharacterId);
+    }
+
+    private (bool IsSuccess, string? ErrorMessage) HandleCharacterSelected(string characterId)
+    {
+        if (_overlayWindow is null)
+        {
+            return (false, "Jendela overlay belum siap.");
+        }
+
+        string normalized = string.IsNullOrWhiteSpace(characterId)
+            ? CharacterPackValidator.StarterCharacterId
+            : characterId.Trim();
+
+        if (string.Equals(normalized, CharacterPackValidator.StarterCharacterId, StringComparison.Ordinal))
+        {
+            _overlayWindow.SetActiveCharacterSpriteSet(null);
+            _activeCharacterId = CharacterPackValidator.StarterCharacterId;
+            _overlayWindow.SetActiveCharacterId(_activeCharacterId);
+            return (true, null);
+        }
+
+        ActiveCharacterSpriteSet? spriteSet = TryLoadCharacterSpriteSet(normalized, out string? errorMessage);
+        if (spriteSet is null)
+        {
+            return (false, errorMessage ?? $"Gagal memuat paket karakter '{normalized}'.");
+        }
+
+        _overlayWindow.SetActiveCharacterSpriteSet(spriteSet);
+        _activeCharacterId = normalized;
+        _overlayWindow.SetActiveCharacterId(_activeCharacterId);
+        return (true, null);
+    }
+
+    private ActiveCharacterSpriteSet? TryLoadCharacterSpriteSet(string characterId, out string? errorMessage)
+    {
+        CharacterPackScanResult scanResult = CharacterPackScanner.ScanDirectory(_charactersDirectory);
+        LoadedCharacterPackInfo? match = null;
+
+        for (int i = 0; i < scanResult.Packs.Count; i++)
+        {
+            if (string.Equals(scanResult.Packs[i].Manifest.Id, characterId, StringComparison.Ordinal))
+            {
+                match = scanResult.Packs[i];
+                break;
+            }
+        }
+
+        if (match is null)
+        {
+            string? folderError = scanResult.Errors.FirstOrDefault(
+                err => err.StartsWith(characterId + ":", StringComparison.OrdinalIgnoreCase));
+            errorMessage = folderError ?? $"Paket karakter '{characterId}' tidak ditemukan atau tidak valid.";
+            return null;
+        }
+
+        return ActiveCharacterSpriteSet.Load(match, out errorMessage);
     }
 
     private void AttachSettingsWindowEvents(SettingsWindow window)

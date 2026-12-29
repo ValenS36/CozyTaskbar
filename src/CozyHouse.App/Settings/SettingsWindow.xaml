@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Pengaturan"
         Width="500"
-        Height="580"
+        Height="600"
         MinWidth="440"
         MinHeight="480"
         ShowInTaskbar="True"
@@ -99,7 +99,7 @@
                        FontSize="15"
                        FontWeight="SemiBold"
                        Foreground="{StaticResource CozyTextBrush}" />
-            <TextBlock Text="Tampilan rumah, koneksi Cloud AI, dan kepribadian karakter."
+            <TextBlock Text="Tampilan rumah, koneksi Cloud AI, karakter custom, dan kepribadian karakter."
                        FontSize="11"
                        Foreground="{StaticResource CozyMutedTextBrush}"
                        Margin="0,2,0,0" />
@@ -279,7 +279,111 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 3. Kepribadian Karakter -->
+                <!-- 3. Karakter Custom -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Karakter Custom"
+                                       Style="{StaticResource SectionTitleStyle}"
+                                       Margin="0"
+                                       VerticalAlignment="Center" />
+                            <Border x:Name="ActiveCharacterBadge"
+                                    Grid.Column="1"
+                                    Background="{StaticResource CozyBackgroundBrush}"
+                                    BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="9"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="ActiveCharacterBadgeText"
+                                           Text="Aktif: Starter (Bawaan)"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                            </Border>
+                        </Grid>
+
+                        <TextBlock Text="Pilih paket karakter"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox x:Name="CharacterComboBox"
+                                  Style="{StaticResource CozyComboBoxStyle}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="CharacterId"
+                                  Margin="0,0,0,4"
+                                  SelectionChanged="CharacterComboBox_SelectionChanged" />
+                        <TextBlock x:Name="SelectedCharacterInfoText"
+                                   FontSize="10.5"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+
+                        <WrapPanel>
+                            <Button x:Name="ApplyCharacterButton"
+                                    Content="Pakai Karakter"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="ApplyCharacterButton_Click" />
+                            <Button x:Name="ApplyPersonaButton"
+                                    Content="Pakai Persona ke AI"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="ApplyPersonaButton_Click" />
+                            <Button x:Name="RefreshCharactersButton"
+                                    Content="Refresh"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="RefreshCharactersButton_Click" />
+                            <Button x:Name="OpenCharactersFolderButton"
+                                    Content="Buka Folder"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,0,4"
+                                    Click="OpenCharactersFolderButton_Click" />
+                        </WrapPanel>
+
+                        <Border x:Name="CharacterStatusBorder"
+                                Background="{StaticResource CozyBackgroundBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="8,5"
+                                Margin="0,4,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="CharacterStatusText"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <Border x:Name="CharacterWarningsBorder"
+                                Background="{StaticResource CozyBackgroundBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="8,5"
+                                Margin="0,6,0,0"
+                                Visibility="Collapsed">
+                            <ScrollViewer MaxHeight="96"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <TextBlock x:Name="CharacterWarningsText"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource CozyTextBrush}"
+                                           TextWrapping="Wrap" />
+                            </ScrollViewer>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. Kepribadian Karakter -->
                 <Border Style="{StaticResource SectionCardStyle}">
                     <StackPanel>
                         <TextBlock Text="Kepribadian Karakter"
@@ -313,7 +417,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 4. Lokasi Data -->
+                <!-- 5. Lokasi Data -->
                 <Border Style="{StaticResource SectionCardStyle}"
                         Margin="0,0,0,2">
                     <StackPanel>
