@@ -1,3 +1,4 @@
+using CozyHouse.Core.Decor;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Simulation;
 using SkiaSharp;
@@ -13,11 +14,18 @@ public sealed class HouseSceneRenderer : IDisposable
     public const int Width = ScreenBoundsClamp.VirtualWidth;
     public const int Height = ScreenBoundsClamp.VirtualHeight;
 
+    private static readonly Comparison<PlacedItem> ComparePlacedItems = static (a, b) =>
+    {
+        int zCompare = a.ZIndex.CompareTo(b.ZIndex);
+        return zCompare != 0 ? zCompare : a.Id.CompareTo(b.Id);
+    };
+
     private readonly SKBitmap _surface;
     private readonly SKCanvas _canvas;
     private readonly SKPaint _fillPaint;
     private readonly SKTypeface _bubbleTypeface;
     private readonly SKFont _bubbleFont;
+    private readonly List<PlacedItem> _layerBuffer = new(16);
 
     private bool _disposed;
 
@@ -43,7 +51,12 @@ public sealed class HouseSceneRenderer : IDisposable
         };
     }
 
-    public SKBitmap RenderFrame(HouseStateEngine engine, string? speechBubbleText = null)
+    public SKBitmap RenderFrame(
+        HouseStateEngine engine,
+        string? speechBubbleText = null,
+        IReadOnlyList<PlacedItem>? placedItems = null,
+        ActiveCharacterSpriteSet? customCharacter = null,
+        double animTimeSeconds = 0)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(engine);
@@ -53,52 +66,84 @@ public sealed class HouseSceneRenderer : IDisposable
         RoomId activeRoom = engine.ActiveViewedRoom;
         RoomDefinition roomDefinition = engine.GetRoom(activeRoom);
 
-        PlaceholderPixelAssets.DrawHouseShell(_canvas, _fillPaint, activeRoom);
-        PlaceholderPixelAssets.DrawRoomBackdrop(_canvas, _fillPaint, activeRoom);
-
-        foreach (FurnitureHotspot hotspot in roomDefinition.Hotspots)
+        try
         {
-            PlaceholderPixelAssets.DrawFurnitureHotspot(
-                _canvas,
-                _fillPaint,
-                hotspot,
-                engine.CharacterState,
-                engine.IsCharacterInViewedRoom);
-        }
+            PlaceholderPixelAssets.DrawHouseShell(_canvas, _fillPaint, activeRoom);
+            PlaceholderPixelAssets.DrawRoomBackdrop(_canvas, _fillPaint, activeRoom);
 
-        if (engine.IsCharacterInViewedRoom)
+            if (placedItems is { Count: > 0 })
+            {
+                DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Wall);
+            }
+
+            foreach (FurnitureHotspot hotspot in roomDefinition.Hotspots)
+            {
+                PlaceholderPixelAssets.DrawFurnitureHotspot(
+                    _canvas,
+                    _fillPaint,
+                    hotspot,
+                    engine.CharacterState,
+                    engine.IsCharacterInViewedRoom);
+            }
+
+            if (placedItems is { Count: > 0 })
+            {
+                DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Floor);
+                DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Tabletop);
+            }
+
+            if (engine.IsCharacterInViewedRoom)
+            {
+                if (customCharacter is not null)
+                {
+                    customCharacter.DrawFrame(
+                        _canvas,
+                        _fillPaint,
+                        engine.CharacterPosX,
+                        HouseStateEngine.FloorY,
+                        engine.CharacterState,
+                        engine.CurrentPose,
+                        animTimeSeconds);
+                }
+                else
+                {
+                    PlaceholderPixelAssets.DrawCharacter(
+                        _canvas,
+                        _fillPaint,
+                        engine.CharacterPosX,
+                        HouseStateEngine.FloorY,
+                        engine.CharacterState,
+                        engine.CurrentPose);
+                }
+
+                PlaceholderPixelAssets.DrawParticles(
+                    _canvas,
+                    _fillPaint,
+                    engine.CharacterPosX,
+                    HouseStateEngine.FloorY,
+                    engine.CurrentPose.Particles);
+            }
+
+            if (!string.IsNullOrWhiteSpace(speechBubbleText))
+            {
+                float anchorX = engine.IsCharacterInViewedRoom ? engine.CharacterPosX : Width / 2f;
+                int anchorY = engine.IsCharacterInViewedRoom ? HouseStateEngine.FloorY - 26 : 54;
+                PlaceholderPixelAssets.DrawSpeechBubble(
+                    _canvas,
+                    _fillPaint,
+                    _bubbleFont,
+                    anchorX,
+                    anchorY,
+                    speechBubbleText);
+            }
+
+            _canvas.Flush();
+            return _surface;
+        }
+        finally
         {
-            PlaceholderPixelAssets.DrawCharacter(
-                _canvas,
-                _fillPaint,
-                engine.CharacterPosX,
-                HouseStateEngine.FloorY,
-                engine.CharacterState,
-                engine.CurrentPose);
-
-            PlaceholderPixelAssets.DrawParticles(
-                _canvas,
-                _fillPaint,
-                engine.CharacterPosX,
-                HouseStateEngine.FloorY,
-                engine.CurrentPose.Particles);
+            _layerBuffer.Clear();
         }
-
-        if (!string.IsNullOrWhiteSpace(speechBubbleText))
-        {
-            float anchorX = engine.IsCharacterInViewedRoom ? engine.CharacterPosX : Width / 2f;
-            int anchorY = engine.IsCharacterInViewedRoom ? HouseStateEngine.FloorY - 26 : 54;
-            PlaceholderPixelAssets.DrawSpeechBubble(
-                _canvas,
-                _fillPaint,
-                _bubbleFont,
-                anchorX,
-                anchorY,
-                speechBubbleText);
-        }
-
-        _canvas.Flush();
-        return _surface;
     }
 
     public void Dispose()
@@ -109,10 +154,47 @@ public sealed class HouseSceneRenderer : IDisposable
         }
 
         _disposed = true;
+        _layerBuffer.Clear();
         _bubbleFont.Dispose();
         _bubbleTypeface.Dispose();
         _fillPaint.Dispose();
         _canvas.Dispose();
         _surface.Dispose();
+    }
+
+    private void DrawPlacedDecorLayer(RoomId activeRoom, IReadOnlyList<PlacedItem> placedItems, DecorLayer layer)
+    {
+        _layerBuffer.Clear();
+
+        for (int i = 0; i < placedItems.Count; i++)
+        {
+            PlacedItem item = placedItems[i];
+            if (item.RoomId == activeRoom && item.Layer == layer)
+            {
+                _layerBuffer.Add(item);
+            }
+        }
+
+        if (_layerBuffer.Count == 0)
+        {
+            return;
+        }
+
+        if (_layerBuffer.Count > 1)
+        {
+            _layerBuffer.Sort(ComparePlacedItems);
+        }
+
+        for (int i = 0; i < _layerBuffer.Count; i++)
+        {
+            PlacedItem item = _layerBuffer[i];
+            DecorSlot? slot = DecorSlots.FindSlot(activeRoom, item.SlotId);
+            if (slot is null || slot.Layer != layer)
+            {
+                continue;
+            }
+
+            PlaceholderDecorRenderer.DrawPlacedDecor(_canvas, _fillPaint, item, slot);
+        }
     }
 }
