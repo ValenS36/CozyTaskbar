@@ -281,13 +281,13 @@ public sealed class ShopAndDecorServiceTests : IDisposable
                 Assert.False(string.IsNullOrWhiteSpace(slot.Label));
                 Assert.True(slot.Bounds.Width > 0 && slot.Bounds.Height > 0);
 
-                // Strictly inside interior [8..332] x [12..90] and slot design box [10..330] x [14..90]
+                // Strictly inside interior [8..332] x [12..FloorY] and slot design box [10..330] x [14..FloorY]
                 Assert.True(slot.Bounds.X >= 10, $"{slot.SlotId} X={slot.Bounds.X} < 10");
                 Assert.True(slot.Bounds.X + slot.Bounds.Width <= 330, $"{slot.SlotId} Right={slot.Bounds.X + slot.Bounds.Width} > 330");
                 Assert.True(slot.Bounds.Y >= 14, $"{slot.SlotId} Y={slot.Bounds.Y} < 14");
-                Assert.True(slot.Bounds.Y + slot.Bounds.Height <= 90, $"{slot.SlotId} Bottom={slot.Bounds.Y + slot.Bounds.Height} > 90");
+                Assert.True(slot.Bounds.Y + slot.Bounds.Height <= HouseStateEngine.FloorY, $"{slot.SlotId} Bottom={slot.Bounds.Y + slot.Bounds.Height} > {HouseStateEngine.FloorY}");
 
-                // Indoor wall slots sit below the 3 px ceiling cornice beam (y = 18..20).
+                // Indoor wall slots sit below the ceiling cornice beam (y <= 20).
                 if (room != RoomId.Garden && slot.Layer == DecorLayer.Wall)
                 {
                     Assert.True(slot.Bounds.Y >= 21, $"{slot.SlotId} Y={slot.Bounds.Y} < 21");
@@ -310,13 +310,13 @@ public sealed class ShopAndDecorServiceTests : IDisposable
             Assert.Null(DecorSlots.FindSlot(room, "unknown_slot"));
         }
 
-        Assert.Equal(new VirtualRect(198, 49, 22, 18), DecorSlots.FindSlot(RoomId.Kitchen, "kitchen_table_left")!.Bounds);
-        Assert.Equal(new VirtualRect(242, 49, 22, 18), DecorSlots.FindSlot(RoomId.Kitchen, "kitchen_table_right")!.Bounds);
-        Assert.Equal(new VirtualRect(126, 50, 20, 16), DecorSlots.FindSlot(RoomId.Bedroom, "bedroom_desk_left")!.Bounds);
-        Assert.Equal(new VirtualRect(169, 50, 19, 16), DecorSlots.FindSlot(RoomId.Bedroom, "bedroom_desk_right")!.Bounds);
-        Assert.Equal(new VirtualRect(284, 56, 24, 16), DecorSlots.FindSlot(RoomId.Living, "living_table_side")!.Bounds);
-        Assert.Equal(new VirtualRect(84, 36, 28, 16), DecorSlots.FindSlot(RoomId.Living, "living_window_sill")!.Bounds);
-        Assert.Equal(new VirtualRect(232, 52, 28, 16), DecorSlots.FindSlot(RoomId.Garden, "garden_table_ledge")!.Bounds);
+        Assert.Equal(new VirtualRect(199, 57, 22, 16), DecorSlots.FindSlot(RoomId.Kitchen, "kitchen_table_left")!.Bounds);
+        Assert.Equal(new VirtualRect(232, 57, 22, 16), DecorSlots.FindSlot(RoomId.Kitchen, "kitchen_table_right")!.Bounds);
+        Assert.Equal(new VirtualRect(142, 57, 20, 16), DecorSlots.FindSlot(RoomId.Bedroom, "bedroom_desk_left")!.Bounds);
+        Assert.Equal(new VirtualRect(168, 57, 19, 16), DecorSlots.FindSlot(RoomId.Bedroom, "bedroom_desk_right")!.Bounds);
+        Assert.Equal(new VirtualRect(265, 65, 24, 16), DecorSlots.FindSlot(RoomId.Living, "living_table_side")!.Bounds);
+        Assert.Equal(new VirtualRect(96, 46, 28, 16), DecorSlots.FindSlot(RoomId.Living, "living_window_sill")!.Bounds);
+        Assert.Equal(new VirtualRect(250, 70, 28, 16), DecorSlots.FindSlot(RoomId.Garden, "garden_table_ledge")!.Bounds);
     }
 
     public void Dispose()

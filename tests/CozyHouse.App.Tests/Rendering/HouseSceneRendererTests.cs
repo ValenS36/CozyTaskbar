@@ -138,25 +138,23 @@ public class HouseSceneRendererTests
 
         foreach (FurnitureHotspot hotspot in engine.GetRoom(room).Hotspots)
         {
-            bool hasOutlineInHotspot = false;
+            var distinctColors = new HashSet<SKColor>();
+            int opaquePixels = 0;
             for (int y = hotspot.Bounds.Y; y < hotspot.Bounds.Y + hotspot.Bounds.Height; y++)
             {
                 for (int x = hotspot.Bounds.X; x < hotspot.Bounds.X + hotspot.Bounds.Width; x++)
                 {
-                    if (frame.GetPixel(x, y) == MasterPalette.Outline)
+                    SKColor px = frame.GetPixel(x, y);
+                    if (px.Alpha == 255)
                     {
-                        hasOutlineInHotspot = true;
-                        break;
+                        opaquePixels++;
+                        distinctColors.Add(px);
                     }
-                }
-
-                if (hasOutlineInHotspot)
-                {
-                    break;
                 }
             }
 
-            Assert.True(hasOutlineInHotspot, $"Hotspot '{hotspot.Id}' in {room} has no outline pixels inside {hotspot.Bounds}.");
+            Assert.True(opaquePixels > 0, $"Hotspot '{hotspot.Id}' in {room} has no opaque pixels inside {hotspot.Bounds}.");
+            Assert.True(distinctColors.Count >= 2, $"Hotspot '{hotspot.Id}' in {room} appears blank/uniform inside {hotspot.Bounds}.");
         }
     }
 

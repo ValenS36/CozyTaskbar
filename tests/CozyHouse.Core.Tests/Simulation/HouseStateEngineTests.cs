@@ -104,7 +104,7 @@ public class HouseStateEngineTests
         {
             var room = engine.GetRoom(roomId);
             Assert.Equal(roomId, room.Id);
-            Assert.Equal(90, room.FloorY);
+            Assert.Equal(HouseStateEngine.FloorY, room.FloorY);
             Assert.Equal(24, room.FloorLeftX);
             Assert.Equal(316, room.FloorRightX);
             Assert.Equal(expectedHotspots.Count, room.Hotspots.Count);
@@ -122,7 +122,7 @@ public class HouseStateEngineTests
                 Assert.True(hotspot.Bounds.X >= 8, $"{hotspot.Id} X={hotspot.Bounds.X} < 8");
                 Assert.True(hotspot.Bounds.X + hotspot.Bounds.Width <= 332, $"{hotspot.Id} right edge > 332");
                 Assert.True(hotspot.Bounds.Y >= 12, $"{hotspot.Id} Y={hotspot.Bounds.Y} < 12");
-                Assert.True(hotspot.Bounds.Y + hotspot.Bounds.Height <= 90, $"{hotspot.Id} bottom edge > 90");
+                Assert.True(hotspot.Bounds.Y + hotspot.Bounds.Height <= 108, $"{hotspot.Id} bottom edge > 108");
             }
 
             for (int i = 0; i < room.Hotspots.Count; i++)

@@ -16,4 +16,11 @@
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\Rooms\kitchen.png" LogicalName="CozyHouse.App.Assets.Rooms.kitchen.png" />
+    <EmbeddedResource Include="Assets\Rooms\living.png" LogicalName="CozyHouse.App.Assets.Rooms.living.png" />
+    <EmbeddedResource Include="Assets\Rooms\bedroom.png" LogicalName="CozyHouse.App.Assets.Rooms.bedroom.png" />
+    <EmbeddedResource Include="Assets\Rooms\garden.png" LogicalName="CozyHouse.App.Assets.Rooms.garden.png" />
+  </ItemGroup>
+
 </Project>

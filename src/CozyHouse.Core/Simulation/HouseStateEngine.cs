@@ -10,7 +10,7 @@ namespace CozyHouse.Core.Simulation;
 /// </summary>
 public sealed class HouseStateEngine
 {
-    public const int FloorY = 90;
+    public const int FloorY = 103;
     public const int FloorLeftX = 24;
     public const int FloorRightX = 316;
     public const int RoofTopY = 12;
@@ -178,13 +178,13 @@ public sealed class HouseStateEngine
                         "stove",
                         "Kompor",
                         RoomId.Kitchen,
-                        new VirtualRect(48, 56, 52, 34),
+                        new VirtualRect(52, 52, 62, 50),
                         "Kompor siap untuk memasak."),
                     new FurnitureHotspot(
                         "dining_table",
                         "Meja Makan",
                         RoomId.Kitchen,
-                        new VirtualRect(190, 60, 86, 30),
+                        new VirtualRect(184, 65, 88, 42),
                         "Meja makan siap dipakai.")
                 ])),
             new RoomDefinition(
@@ -199,13 +199,13 @@ public sealed class HouseStateEngine
                         "sofa",
                         "Sofa",
                         RoomId.Living,
-                        new VirtualRect(56, 60, 88, 30),
+                        new VirtualRect(62, 70, 106, 36),
                         "Sofa santai ruang utama."),
                     new FurnitureHotspot(
                         "note_board",
                         "Papan Notes",
                         RoomId.Living,
-                        new VirtualRect(204, 34, 64, 36),
+                        new VirtualRect(199, 30, 50, 35),
                         "Buka Papan Notes")
                 ])),
             new RoomDefinition(
@@ -220,25 +220,25 @@ public sealed class HouseStateEngine
                         "bookshelf",
                         "Lemari Buku",
                         RoomId.Bedroom,
-                        new VirtualRect(28, 34, 42, 56),
+                        new VirtualRect(26, 21, 66, 85),
                         "Buka Lemari Buku"),
                     new FurnitureHotspot(
                         "wall_clock",
                         "Jam Dinding",
                         RoomId.Bedroom,
-                        new VirtualRect(148, 26, 20, 20),
+                        new VirtualRect(160, 24, 19, 19),
                         "Buka Timer Fokus"),
                     new FurnitureHotspot(
                         "study_desk",
                         "Meja Belajar",
                         RoomId.Bedroom,
-                        new VirtualRect(126, 56, 62, 34),
+                        new VirtualRect(130, 68, 78, 38),
                         "Buka Meja Notes"),
                     new FurnitureHotspot(
                         "bed",
                         "Kasur",
                         RoomId.Bedroom,
-                        new VirtualRect(232, 62, 78, 28),
+                        new VirtualRect(214, 54, 94, 52),
                         "Kasur nyaman untuk tidur.")
                 ])),
             new RoomDefinition(
@@ -253,7 +253,7 @@ public sealed class HouseStateEngine
                         "garden_plants",
                         "Tanaman",
                         RoomId.Garden,
-                        new VirtualRect(54, 56, 92, 34),
+                        new VirtualRect(28, 44, 118, 60),
                         "Tanaman segar di taman.")
                 ]))
         ]);

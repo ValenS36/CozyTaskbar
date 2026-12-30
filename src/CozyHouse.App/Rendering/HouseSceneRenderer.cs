@@ -1,3 +1,5 @@
+using System.IO;
+using System.Reflection;
 using CozyHouse.Core.Decor;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Simulation;
@@ -14,6 +16,9 @@ public sealed class HouseSceneRenderer : IDisposable
     public const int Width = ScreenBoundsClamp.VirtualWidth;
     public const int Height = ScreenBoundsClamp.VirtualHeight;
 
+    private static readonly SKSamplingOptions NearestSampling = new(SKFilterMode.Nearest, SKMipmapMode.None);
+    private static readonly Assembly ResourceAssembly = typeof(HouseSceneRenderer).Assembly;
+
     private static readonly Comparison<PlacedItem> ComparePlacedItems = static (a, b) =>
     {
         int zCompare = a.ZIndex.CompareTo(b.ZIndex);
@@ -27,6 +32,8 @@ public sealed class HouseSceneRenderer : IDisposable
     private readonly SKFont _bubbleFont;
     private readonly List<PlacedItem> _layerBuffer = new(16);
 
+    private RoomId? _cachedRoomId;
+    private SKImage? _cachedRoomImage;
     private bool _disposed;
 
     public HouseSceneRenderer()
@@ -68,28 +75,42 @@ public sealed class HouseSceneRenderer : IDisposable
 
         try
         {
-            PlaceholderPixelAssets.DrawHouseShell(_canvas, _fillPaint, activeRoom);
-            PlaceholderPixelAssets.DrawRoomBackdrop(_canvas, _fillPaint, activeRoom);
-
-            if (placedItems is { Count: > 0 })
+            SKImage? roomPlate = GetOrLoadRoomPlate(activeRoom);
+            if (roomPlate is not null)
             {
-                DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Wall);
+                DrawRoomPlate(roomPlate);
+                if (placedItems is { Count: > 0 })
+                {
+                    DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Wall);
+                    DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Floor);
+                    DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Tabletop);
+                }
             }
-
-            foreach (FurnitureHotspot hotspot in roomDefinition.Hotspots)
+            else
             {
-                PlaceholderPixelAssets.DrawFurnitureHotspot(
-                    _canvas,
-                    _fillPaint,
-                    hotspot,
-                    engine.CharacterState,
-                    engine.IsCharacterInViewedRoom);
-            }
+                PlaceholderPixelAssets.DrawHouseShell(_canvas, _fillPaint, activeRoom);
+                PlaceholderPixelAssets.DrawRoomBackdrop(_canvas, _fillPaint, activeRoom);
 
-            if (placedItems is { Count: > 0 })
-            {
-                DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Floor);
-                DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Tabletop);
+                if (placedItems is { Count: > 0 })
+                {
+                    DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Wall);
+                }
+
+                foreach (FurnitureHotspot hotspot in roomDefinition.Hotspots)
+                {
+                    PlaceholderPixelAssets.DrawFurnitureHotspot(
+                        _canvas,
+                        _fillPaint,
+                        hotspot,
+                        engine.CharacterState,
+                        engine.IsCharacterInViewedRoom);
+                }
+
+                if (placedItems is { Count: > 0 })
+                {
+                    DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Floor);
+                    DrawPlacedDecorLayer(activeRoom, placedItems, DecorLayer.Tabletop);
+                }
             }
 
             if (engine.IsCharacterInViewedRoom)
@@ -155,11 +176,69 @@ public sealed class HouseSceneRenderer : IDisposable
 
         _disposed = true;
         _layerBuffer.Clear();
+        _cachedRoomImage?.Dispose();
+        _cachedRoomImage = null;
+        _cachedRoomId = null;
         _bubbleFont.Dispose();
         _bubbleTypeface.Dispose();
         _fillPaint.Dispose();
         _canvas.Dispose();
         _surface.Dispose();
+    }
+
+    private void DrawRoomPlate(SKImage roomPlate)
+    {
+        // Crisp 1 px dollhouse outline strictly inside [RoomLeftX..RoomRightX) x [RoofTopY..Height).
+        _fillPaint.Color = MasterPalette.Outline;
+        _canvas.DrawRect(
+            HouseStateEngine.RoomLeftX,
+            HouseStateEngine.RoofTopY,
+            HouseStateEngine.RoomRightX - HouseStateEngine.RoomLeftX,
+            Height - HouseStateEngine.RoofTopY,
+            _fillPaint);
+
+        var destRect = SKRect.Create(
+            HouseStateEngine.RoomLeftX + 1,
+            HouseStateEngine.RoofTopY + 1,
+            roomPlate.Width,
+            roomPlate.Height);
+        _canvas.DrawImage(roomPlate, destRect, NearestSampling);
+    }
+
+    private SKImage? GetOrLoadRoomPlate(RoomId room)
+    {
+        if (_cachedRoomId == room)
+        {
+            return _cachedRoomImage;
+        }
+
+        _cachedRoomImage?.Dispose();
+        _cachedRoomImage = null;
+        _cachedRoomId = room;
+
+        string? resourceName = room switch
+        {
+            RoomId.Kitchen => "CozyHouse.App.Assets.Rooms.kitchen.png",
+            RoomId.Living => "CozyHouse.App.Assets.Rooms.living.png",
+            RoomId.Bedroom => "CozyHouse.App.Assets.Rooms.bedroom.png",
+            RoomId.Garden => "CozyHouse.App.Assets.Rooms.garden.png",
+            _ => null
+        };
+
+        if (resourceName is null)
+        {
+            return null;
+        }
+
+        using Stream? stream = ResourceAssembly.GetManifestResourceStream(resourceName);
+        if (stream is null)
+        {
+            return null;
+        }
+
+        using SKBitmap? bitmap = SKBitmap.Decode(stream);
+        _cachedRoomImage = bitmap is not null ? SKImage.FromBitmap(bitmap) : null;
+        return _cachedRoomImage;
     }
 
     private void DrawPlacedDecorLayer(RoomId activeRoom, IReadOnlyList<PlacedItem> placedItems, DecorLayer layer)
