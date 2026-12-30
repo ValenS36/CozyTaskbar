@@ -32,7 +32,7 @@ public sealed class HouseSceneRenderer : IDisposable
     private readonly SKFont _bubbleFont;
     private readonly List<PlacedItem> _layerBuffer = new(16);
 
-    private RoomId? _cachedRoomId;
+    private (RoomId Room, bool PulledKitchenChair)? _cachedRoomKey;
     private SKImage? _cachedRoomImage;
     private bool _disposed;
 
@@ -75,7 +75,10 @@ public sealed class HouseSceneRenderer : IDisposable
 
         try
         {
-            SKImage? roomPlate = GetOrLoadRoomPlate(activeRoom);
+            bool pullKitchenChair = activeRoom == RoomId.Kitchen &&
+                                    engine.IsCharacterInViewedRoom &&
+                                    engine.CharacterState == CharacterFsmState.Eat;
+            SKImage? roomPlate = GetOrLoadRoomPlate(activeRoom, pullKitchenChair);
             if (roomPlate is not null)
             {
                 DrawRoomPlate(roomPlate);
@@ -113,6 +116,8 @@ public sealed class HouseSceneRenderer : IDisposable
                 }
             }
 
+            int renderFloorY = HouseStateEngine.FloorY + (int)MathF.Round(engine.CharacterRenderOffsetY);
+
             if (engine.IsCharacterInViewedRoom)
             {
                 if (customCharacter is not null)
@@ -121,10 +126,12 @@ public sealed class HouseSceneRenderer : IDisposable
                         _canvas,
                         _fillPaint,
                         engine.CharacterPosX,
-                        HouseStateEngine.FloorY,
+                        renderFloorY,
                         engine.CharacterState,
                         engine.CurrentPose,
-                        animTimeSeconds);
+                        animTimeSeconds,
+                        engine.ShowCharacterFloorShadow,
+                        engine.SuppressCharacterTilt);
                 }
                 else
                 {
@@ -132,7 +139,7 @@ public sealed class HouseSceneRenderer : IDisposable
                         _canvas,
                         _fillPaint,
                         engine.CharacterPosX,
-                        HouseStateEngine.FloorY,
+                        renderFloorY,
                         engine.CharacterState,
                         engine.CurrentPose);
                 }
@@ -141,14 +148,16 @@ public sealed class HouseSceneRenderer : IDisposable
                     _canvas,
                     _fillPaint,
                     engine.CharacterPosX,
-                    HouseStateEngine.FloorY,
+                    renderFloorY,
                     engine.CurrentPose.Particles);
             }
 
             if (!string.IsNullOrWhiteSpace(speechBubbleText))
             {
                 float anchorX = engine.IsCharacterInViewedRoom ? engine.CharacterPosX : Width / 2f;
-                int anchorY = engine.IsCharacterInViewedRoom ? HouseStateEngine.FloorY - 26 : 54;
+                int anchorY = engine.IsCharacterInViewedRoom
+                    ? Math.Max(HouseStateEngine.RoofTopY + 12, renderFloorY - 44)
+                    : 54;
                 PlaceholderPixelAssets.DrawSpeechBubble(
                     _canvas,
                     _fillPaint,
@@ -178,7 +187,7 @@ public sealed class HouseSceneRenderer : IDisposable
         _layerBuffer.Clear();
         _cachedRoomImage?.Dispose();
         _cachedRoomImage = null;
-        _cachedRoomId = null;
+        _cachedRoomKey = null;
         _bubbleFont.Dispose();
         _bubbleTypeface.Dispose();
         _fillPaint.Dispose();
@@ -205,20 +214,23 @@ public sealed class HouseSceneRenderer : IDisposable
         _canvas.DrawImage(roomPlate, destRect, NearestSampling);
     }
 
-    private SKImage? GetOrLoadRoomPlate(RoomId room)
+    private SKImage? GetOrLoadRoomPlate(RoomId room, bool pullKitchenChair)
     {
-        if (_cachedRoomId == room)
+        (RoomId, bool) key = (room, room == RoomId.Kitchen && pullKitchenChair);
+        if (_cachedRoomKey == key)
         {
             return _cachedRoomImage;
         }
 
         _cachedRoomImage?.Dispose();
         _cachedRoomImage = null;
-        _cachedRoomId = room;
+        _cachedRoomKey = key;
 
         string? resourceName = room switch
         {
-            RoomId.Kitchen => "CozyHouse.App.Assets.Rooms.kitchen.png",
+            RoomId.Kitchen => pullKitchenChair
+                ? "CozyHouse.App.Assets.Rooms.kitchen_eat.png"
+                : "CozyHouse.App.Assets.Rooms.kitchen.png",
             RoomId.Living => "CozyHouse.App.Assets.Rooms.living.png",
             RoomId.Bedroom => "CozyHouse.App.Assets.Rooms.bedroom.png",
             RoomId.Garden => "CozyHouse.App.Assets.Rooms.garden.png",

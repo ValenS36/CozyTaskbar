@@ -16,7 +16,7 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
     public const long MaxSheetPixels = 16_777_216L;
 
     private const int NativeFrameHeightThreshold = 32;
-    private const float ScaledTargetHeight = 30f;
+    private const float ScaledTargetHeight = 48f;
     private const float DefaultFps = 6f;
     private const int ShadowHalfWidth = 7;
     private const int ShadowHeight = 2;
@@ -241,7 +241,9 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
         int floorY,
         CharacterFsmState state,
         ProceduralPose pose,
-        double animTimeSeconds)
+        double animTimeSeconds,
+        bool showFloorShadow = true,
+        bool suppressTilt = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(canvas);
@@ -288,7 +290,10 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
             Manifest.FrameWidth,
             Manifest.FrameHeight);
 
-        float rawOffsetY = Manifest.ProceduralMotion.BreathingEnabled && float.IsFinite(pose.OffsetY)
+        bool suppressBreathingBob = suppressTilt && state == CharacterFsmState.Sleep;
+        float rawOffsetY = !suppressBreathingBob &&
+                           Manifest.ProceduralMotion.BreathingEnabled &&
+                           float.IsFinite(pose.OffsetY)
             ? pose.OffsetY
             : 0f;
         float anchorX = Manifest.NearestNeighbor ? MathF.Round(posX) : posX;
@@ -311,16 +316,19 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
 
         try
         {
-            // Keep ground contact shadow anchored directly on the floor plane.
-            paint.IsAntialias = false;
-            paint.Style = SKPaintStyle.Fill;
-            paint.Color = MasterPalette.Outline.WithAlpha(110);
-            canvas.DrawRect(
-                SKRect.Create((int)MathF.Round(posX) - ShadowHalfWidth, floorY - 1, ShadowHalfWidth * 2, ShadowHeight),
-                paint);
+            if (showFloorShadow)
+            {
+                // Keep ground contact shadow anchored directly on the floor plane.
+                paint.IsAntialias = false;
+                paint.Style = SKPaintStyle.Fill;
+                paint.Color = MasterPalette.Outline.WithAlpha(110);
+                canvas.DrawRect(
+                    SKRect.Create((int)MathF.Round(posX) - ShadowHalfWidth, floorY - 1, ShadowHalfWidth * 2, ShadowHeight),
+                    paint);
+            }
 
             canvas.Translate(anchorX, anchorY);
-            if (float.IsFinite(pose.TiltDegrees) && MathF.Abs(pose.TiltDegrees) > 0.05f)
+            if (!suppressTilt && float.IsFinite(pose.TiltDegrees) && MathF.Abs(pose.TiltDegrees) > 0.05f)
             {
                 canvas.RotateDegrees(pose.TiltDegrees);
             }

@@ -259,6 +259,49 @@ public class CharacterBehaviorFsmTests
         Assert.Equal(128f, fsm.PosX, precision: 2);
     }
 
+    [Theory]
+    [InlineData(12, 0.10f, RoomId.Kitchen, CharacterFsmState.Cook)]
+    [InlineData(12, 0.50f, RoomId.Kitchen, CharacterFsmState.Eat)]
+    [InlineData(14, 0.95f, RoomId.Bedroom, CharacterFsmState.Study)]
+    [InlineData(23, 0.20f, RoomId.Bedroom, CharacterFsmState.Sleep)]
+    [InlineData(14, 0.55f, RoomId.Garden, CharacterFsmState.TendGarden)]
+    public void Update_AutonomousActivityTransitions_SnapToActivityAnchor(
+        int hour,
+        float roll,
+        RoomId expectedRoom,
+        CharacterFsmState expectedState)
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 30, hour, 0, 0, TimeSpan.Zero));
+        var fsm = new CharacterBehaviorFsm(
+            clock,
+            new FixedRandom(0, roll),
+            new CharacterState("starter", RoomId.Living, CharacterFsmState.Idle, 111f, clock.Now));
+
+        for (int i = 0; i < 80; i++)
+        {
+            fsm.Update(0.1f);
+        }
+
+        ActivityPoseAnchor? anchor = ActivityAnchors.TryGetAnchor(expectedRoom, expectedState);
+        Assert.NotNull(anchor);
+        Assert.Equal(expectedRoom, fsm.CurrentRoom);
+        Assert.Equal(expectedState, fsm.CurrentState);
+        Assert.Equal(anchor.Value.PosX, fsm.PosX);
+        Assert.Equal(anchor.Value.FacingRight, fsm.FacingRight);
+    }
+
+    [Fact]
+    public void Constructor_ExplicitActivityInitialState_PreservesSuppliedPosX()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        var fsm = new CharacterBehaviorFsm(
+            clock,
+            new FixedRandom(0),
+            new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Cook, 142f, clock.Now));
+
+        Assert.Equal(142f, fsm.PosX);
+    }
+
     [Fact]
     public void TriggerClickReaction_EntersTalkTemporarily_RestoresState_AndIgnoresFocusMode()
     {

@@ -248,7 +248,18 @@ public sealed class CharacterBehaviorFsm
         }
         else
         {
-            _targetX = PosX;
+            ActivityPoseAnchor? anchor = ActivityAnchors.TryGetAnchor(nextRoom, nextState);
+            if (anchor is { } target)
+            {
+                PosX = target.PosX;
+                FacingRight = target.FacingRight;
+                _targetX = target.PosX;
+            }
+            else
+            {
+                _targetX = PosX;
+            }
+
             _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
         }
     }

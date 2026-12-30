@@ -21,7 +21,7 @@ public sealed class HouseStateEngine
     public const double ActiveWindowSeconds = 5.0;
 
     private const int CharacterHitWidth = 20;
-    private const int CharacterHitHeight = 28;
+    private const int CharacterHitHeight = 40;
     private const string CharacterTargetId = "character";
     private const string CharacterLabel = "Penghuni";
     private const string CharacterPlaceholderMessage = "Halo! Aku sedang menikmati suasana rumah.";
@@ -53,6 +53,9 @@ public sealed class HouseStateEngine
     public bool IsCharacterInViewedRoom => CharacterRoom == ActiveViewedRoom;
     public CharacterFsmState CharacterState => _fsm.CurrentState;
     public float CharacterPosX => _fsm.PosX;
+    public float CharacterRenderOffsetY => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.OffsetY ?? 0f;
+    public bool ShowCharacterFloorShadow => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.ShowFloorShadow ?? true;
+    public bool SuppressCharacterTilt => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.SuppressTilt ?? false;
     public ProceduralPose CurrentPose { get; private set; }
     public IReadOnlyList<RoomDefinition> Rooms => DefaultRooms;
 
@@ -157,10 +160,11 @@ public sealed class HouseStateEngine
     private bool IsPointInCharacterBounds(double virtualX, double virtualY)
     {
         double halfWidth = CharacterHitWidth / 2.0;
+        double feetY = FloorY + CharacterRenderOffsetY;
         return virtualX >= CharacterPosX - halfWidth &&
                virtualX < CharacterPosX + halfWidth &&
-               virtualY >= FloorY - CharacterHitHeight &&
-               virtualY < FloorY;
+               virtualY >= feetY - CharacterHitHeight &&
+               virtualY < feetY;
     }
 
     private static ReadOnlyCollection<RoomDefinition> CreateDefaultRooms() =>

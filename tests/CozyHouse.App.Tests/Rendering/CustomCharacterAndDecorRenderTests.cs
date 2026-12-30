@@ -383,15 +383,58 @@ public class CustomCharacterAndDecorRenderTests : IDisposable
         spriteSet.DrawFrame(canvas, paint, 170f, HouseStateEngine.FloorY, CharacterFsmState.Idle, pose, 0.0);
         canvas.Flush();
 
-        // Drawn height should be ~30 px above floorY=90 (so y < 55 must be transparent, well below roof y=12).
-        for (int y = 0; y < 55; y++)
+        // Drawn height should be ~48 px above FloorY=103 (anchor_y=0.96 -> top ~57, so y < 52 must be transparent).
+        for (int y = 0; y < 52; y++)
         {
             Assert.Equal(0, target.GetPixel(170, y).Alpha);
         }
 
-        // Core body area around y = 74 must be opaque purple.
-        Assert.Equal(255, target.GetPixel(170, 74).Alpha);
+        // Core body area around y = 80 must be opaque purple.
+        Assert.Equal(255, target.GetPixel(170, 80).Alpha);
         AssertMarginsTransparent(target, "oversized-128");
+    }
+
+    [Fact]
+    public void RenderFrame_KitchenEat_SwapsToPulledBackDiningChairAndRestoresOnOtherStates()
+    {
+        var clock = new FixedClock();
+        // Put character outside dining chair x=179..202 (using Living/other room trick? No, need Kitchen+Eat in viewed room,
+        // so compare pixels inside the tucked-vs-pulled chair backrest region x=179..183, y=66..72 where character is not).
+        var eatEngine = new HouseStateEngine(
+            clock,
+            new FixedRandom(),
+            RoomId.Kitchen,
+            new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Eat, 280f, clock.Now));
+        var idleEngine = new HouseStateEngine(
+            clock,
+            new FixedRandom(),
+            RoomId.Kitchen,
+            new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Idle, 280f, clock.Now));
+
+        using var renderer = new HouseSceneRenderer();
+        byte[] idleBytes = renderer.RenderFrame(idleEngine).Bytes;
+        byte[] eatBytes = renderer.RenderFrame(eatEngine).Bytes;
+        byte[] restoredBytes = renderer.RenderFrame(idleEngine).Bytes;
+
+        // Pulled-back chair backrest appears at x=179..183, y=68..84 during Kitchen+Eat.
+        int diffPixels = 0;
+        int stride = HouseSceneRenderer.Width * 4;
+        for (int y = 68; y < 85; y++)
+        {
+            for (int x = 179; x < 184; x++)
+            {
+                int idx = (y * stride) + (x * 4);
+                if (eatBytes[idx] != idleBytes[idx] ||
+                    eatBytes[idx + 1] != idleBytes[idx + 1] ||
+                    eatBytes[idx + 2] != idleBytes[idx + 2])
+                {
+                    diffPixels++;
+                }
+            }
+        }
+
+        Assert.True(diffPixels > 10, $"Expected pulled-back dining chair pixels in x=179..183, y=68..84 during Kitchen+Eat, got {diffPixels}.");
+        Assert.Equal(idleBytes, restoredBytes);
     }
 
     [Fact]
