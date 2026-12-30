@@ -598,6 +598,111 @@ public class CustomCharacterAndDecorRenderTests : IDisposable
         Assert.Equal(255, target.GetPixel(50, 74).Alpha);
     }
 
+    [Fact]
+    public void ActiveCharacterSpriteSet_NearestNeighbor_PreservesExactOneToOnePixelsDuringBreathingWalkAndSquash()
+    {
+        var evenRed = new SKColor(0xE0, 0x30, 0x30, 0xFF);
+        var oddBlue = new SKColor(0x30, 0x60, 0xE0, 0xFF);
+        var markerGreen = new SKColor(0x30, 0xC0, 0x60, 0xFF);
+
+        string packDir = CreatePackDirectory(
+            packId: "nn-1to1-stripes",
+            frameWidth: 72,
+            frameHeight: 72,
+            facingDefault: "right",
+            nearestNeighbor: true,
+            writeIdleSheet: path =>
+            {
+                using var bmp = new SKBitmap(72, 72, SKColorType.Bgra8888, SKAlphaType.Premul);
+                bmp.Erase(SKColors.Transparent);
+                for (int sy = 4; sy <= 67; sy++)
+                {
+                    SKColor stripeColor = sy % 2 == 0 ? evenRed : oddBlue;
+                    for (int sx = 10; sx <= 61; sx++)
+                    {
+                        bmp.SetPixel(sx, sy, sx == 10 ? markerGreen : stripeColor);
+                    }
+                }
+
+                SavePng(bmp, path);
+            });
+
+        (bool ok, LoadedCharacterPackInfo? pack, string? validateError) = CharacterPackValidator.ValidatePackDirectory(packDir);
+        Assert.True(ok, validateError);
+        Assert.NotNull(pack);
+
+        using ActiveCharacterSpriteSet? spriteSet = ActiveCharacterSpriteSet.Load(pack, out string? loadError);
+        Assert.NotNull(spriteSet);
+        Assert.Null(loadError);
+
+        using var target = new SKBitmap(340, 110, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(target);
+        using var paint = new SKPaint { IsAntialias = false, Style = SKPaintStyle.Fill };
+
+        const float posX = 170f;
+        const int floorY = HouseStateEngine.FloorY;
+
+        void AssertExactStripeGrid(int expectedHopOffsetY, bool facingRight, string scenario)
+        {
+            int topY = floorY + expectedHopOffsetY - 69;
+            int markerScreenX = facingRight ? 144 : 195;
+            int stripeStartX = facingRight ? 145 : 144;
+            int stripeEndX = facingRight ? 195 : 194;
+
+            // Row just above sprite band (sy=3) must stay transparent.
+            Assert.True(
+                target.GetPixel(170, topY + 3).Alpha == 0,
+                $"[{scenario}] Expected transparent pixel above sprite at y={topY + 3}.");
+            // Row just below sprite band (sy=68) must stay transparent.
+            Assert.True(
+                target.GetPixel(170, topY + 68).Alpha == 0,
+                $"[{scenario}] Expected transparent pixel below sprite at y={topY + 68}.");
+
+            for (int sy = 4; sy <= 67; sy++)
+            {
+                int screenY = topY + sy;
+                SKColor expectedStripe = sy % 2 == 0 ? evenRed : oddBlue;
+
+                Assert.Equal(markerGreen, target.GetPixel(markerScreenX, screenY));
+                for (int x = stripeStartX; x <= stripeEndX; x++)
+                {
+                    SKColor actual = target.GetPixel(x, screenY);
+                    Assert.True(
+                        actual == expectedStripe,
+                        $"[{scenario}] Pixel mismatch at ({x}, {screenY}) for sy={sy}: expected {expectedStripe}, got {actual}.");
+                }
+            }
+        }
+
+        // 1. Idle with active breathing OffsetY -> exact 1:1 rows, zero fractional scale tearing.
+        canvas.Clear(SKColors.Transparent);
+        var breathingPose = new ProceduralPose(1.0f, 0f, 1f, 1f, FacingRight: true, Array.Empty<ParticleSnapshot>());
+        spriteSet.DrawFrame(canvas, paint, posX, floorY, CharacterFsmState.Idle, breathingPose, 0.0, showFloorShadow: false);
+        canvas.Flush();
+        AssertExactStripeGrid(expectedHopOffsetY: 0, facingRight: true, "idle-breathing");
+
+        // 2. Walk with TiltDegrees=3.0f and flipped facing -> exact 1:1 rows (no rotation shear) and mirrored marker.
+        canvas.Clear(SKColors.Transparent);
+        var walkPose = new ProceduralPose(-1.0f, 3.0f, 1f, 1f, FacingRight: false, Array.Empty<ParticleSnapshot>());
+        spriteSet.DrawFrame(canvas, paint, posX, floorY, CharacterFsmState.Walk, walkPose, 0.0, showFloorShadow: false);
+        canvas.Flush();
+        AssertExactStripeGrid(expectedHopOffsetY: 0, facingRight: false, "walk-tilt-flipped");
+
+        // 3. Idle with subtle state-transition squash (1.05 / 0.95) -> exact 1:1 rows, zero vertical hop.
+        canvas.Clear(SKColors.Transparent);
+        var transitionPose = new ProceduralPose(0.5f, 0f, 1.05f, 0.95f, FacingRight: true, Array.Empty<ParticleSnapshot>());
+        spriteSet.DrawFrame(canvas, paint, posX, floorY, CharacterFsmState.Idle, transitionPose, 0.0, showFloorShadow: false);
+        canvas.Flush();
+        AssertExactStripeGrid(expectedHopOffsetY: 0, facingRight: true, "idle-transition-squash");
+
+        // 4. Talk with explicit click impulse (1.14 / 0.86) -> clean integer hop of -3 px, exact 1:1 rows.
+        canvas.Clear(SKColors.Transparent);
+        var clickPose = new ProceduralPose(0f, 0f, 1.14f, 0.86f, FacingRight: true, Array.Empty<ParticleSnapshot>());
+        spriteSet.DrawFrame(canvas, paint, posX, floorY, CharacterFsmState.Talk, clickPose, 0.0, showFloorShadow: false);
+        canvas.Flush();
+        AssertExactStripeGrid(expectedHopOffsetY: -3, facingRight: true, "talk-click-impulse");
+    }
+
     private string CreatePackDirectory(
         string packId,
         int frameWidth,

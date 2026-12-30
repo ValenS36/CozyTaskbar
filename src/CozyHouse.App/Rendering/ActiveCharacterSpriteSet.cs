@@ -46,6 +46,12 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
             : 1f;
         float drawWidth = manifest.FrameWidth * scale;
         float drawHeight = manifest.FrameHeight * scale;
+        if (manifest.NearestNeighbor)
+        {
+            drawWidth = MathF.Round(drawWidth);
+            drawHeight = MathF.Round(drawHeight);
+        }
+
         float destLeft = -drawWidth / 2f;
         float destTop = -drawHeight * manifest.AnchorY;
 
@@ -291,24 +297,49 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
             Manifest.FrameHeight);
 
         bool suppressBreathing = suppressTilt && state == CharacterFsmState.Sleep;
-        float anchorX = Manifest.NearestNeighbor ? MathF.Round(posX) : posX;
-        float anchorY = floorY;
-
-        float breathScaleX = 1f;
-        float breathScaleY = 1f;
-        if (!suppressBreathing &&
-            Manifest.ProceduralMotion.BreathingEnabled &&
-            float.IsFinite(pose.OffsetY))
-        {
-            float normalizedBreath = Math.Clamp(pose.OffsetY / ProceduralAnimator.MaxOffsetYPx, -1f, 1f);
-            float amp = Math.Clamp(Manifest.ProceduralMotion.BreathingAmplitude, 0f, 0.04f);
-            breathScaleY = 1f + (normalizedBreath * amp);
-            breathScaleX = 1f - (normalizedBreath * amp * 0.4f);
-        }
-
         bool flipX = pose.FacingRight != Manifest.FacingDefaultRight;
-        float scaleX = (flipX ? -1f : 1f) * (float.IsFinite(pose.ScaleX) ? pose.ScaleX : 1f) * breathScaleX;
-        float scaleY = (float.IsFinite(pose.ScaleY) ? pose.ScaleY : 1f) * breathScaleY;
+
+        float anchorX;
+        float anchorY;
+        float scaleX;
+        float scaleY;
+        bool applyTilt;
+
+        if (Manifest.NearestNeighbor)
+        {
+            float rawSquash = float.IsFinite(pose.ScaleX) && float.IsFinite(pose.ScaleY)
+                ? MathF.Max(MathF.Max(0f, pose.ScaleX - 1f), MathF.Max(0f, 1f - pose.ScaleY))
+                : 0f;
+            int clickHopOffsetY = !suppressBreathing && rawSquash >= 0.08f
+                ? -Math.Clamp((int)MathF.Round((rawSquash - 0.07f) * 42f), 1, 3)
+                : 0;
+            anchorX = MathF.Round(posX);
+            anchorY = floorY + clickHopOffsetY;
+            scaleX = flipX ? -1f : 1f;
+            scaleY = 1f;
+            applyTilt = false;
+        }
+        else
+        {
+            anchorX = posX;
+            anchorY = floorY;
+
+            float breathScaleX = 1f;
+            float breathScaleY = 1f;
+            if (!suppressBreathing &&
+                Manifest.ProceduralMotion.BreathingEnabled &&
+                float.IsFinite(pose.OffsetY))
+            {
+                float normalizedBreath = Math.Clamp(pose.OffsetY / ProceduralAnimator.MaxOffsetYPx, -1f, 1f);
+                float amp = Math.Clamp(Manifest.ProceduralMotion.BreathingAmplitude, 0f, 0.04f);
+                breathScaleY = 1f + (normalizedBreath * amp);
+                breathScaleX = 1f - (normalizedBreath * amp * 0.4f);
+            }
+
+            scaleX = (flipX ? -1f : 1f) * (float.IsFinite(pose.ScaleX) ? pose.ScaleX : 1f) * breathScaleX;
+            scaleY = (float.IsFinite(pose.ScaleY) ? pose.ScaleY : 1f) * breathScaleY;
+            applyTilt = !suppressTilt && float.IsFinite(pose.TiltDegrees) && MathF.Abs(pose.TiltDegrees) > 0.05f;
+        }
 
         SKColor previousColor = paint.Color;
         bool previousAntialias = paint.IsAntialias;
@@ -335,7 +366,7 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
             }
 
             canvas.Translate(anchorX, anchorY);
-            if (!suppressTilt && float.IsFinite(pose.TiltDegrees) && MathF.Abs(pose.TiltDegrees) > 0.05f)
+            if (applyTilt)
             {
                 canvas.RotateDegrees(pose.TiltDegrees);
             }
