@@ -1,0 +1,533 @@
+<Window x:Class="CozyHouse.App.Decor.ShopAndDecorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Shop &amp; Dekor"
+        Width="680"
+        Height="520"
+        MinWidth="540"
+        MinHeight="420"
+        ShowInTaskbar="True"
+        WindowStartupLocation="CenterScreen"
+        Background="#2B1B17"
+        Foreground="#F2DEC4"
+        FontFamily="Segoe UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/CozyHouse.App;component/Productivity/CozyToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="12,10,12,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header: title + current coin balance + Refresh -->
+        <Grid Grid.Row="0" Margin="2,0,2,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                <TextBlock Text="Shop &amp; Dekor"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource CozyTextBrush}" />
+                <TextBlock Text="Beli dekorasi dengan koin dan atur tata letak tiap ruangan."
+                           FontSize="11"
+                           Foreground="{StaticResource CozyMutedTextBrush}"
+                           Margin="0,2,0,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <Border Background="{StaticResource CozySurfaceBrush}"
+                        BorderBrush="{StaticResource CozyBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="10,4"
+                        Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="13"
+                                Height="13"
+                                CornerRadius="7"
+                                Background="{StaticResource CozyAccentBrush}"
+                                BorderBrush="{StaticResource CozyBorderBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center">
+                            <Border Width="4"
+                                    Height="4"
+                                    CornerRadius="2"
+                                    Background="#FFF3C4"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Top"
+                                    Margin="1.5,1.5,0,0" />
+                        </Border>
+                        <TextBlock x:Name="CoinBalanceText"
+                                   Text="0 koin"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{StaticResource CozyAccentBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <Button x:Name="RefreshButton"
+                        Content="Refresh"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Padding="11,4"
+                        Click="RefreshButton_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Main tabs: Shop & Dekor -->
+        <TabControl x:Name="MainTabControl"
+                    Grid.Row="1"
+                    Style="{StaticResource CozyTabControlStyle}"
+                    SelectionChanged="MainTabControl_SelectionChanged">
+            <!-- Tab Shop -->
+            <TabItem x:Name="ShopTabItem" Header="Shop">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Filters bar -->
+                    <Border Grid.Row="0"
+                            Background="{StaticResource CozySurfaceBrush}"
+                            BorderBrush="{StaticResource CozyBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="10,7"
+                            Margin="0,0,0,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,12,0">
+                                <TextBlock Text="Ruangan"
+                                           FontSize="11"
+                                           Foreground="{StaticResource CozyMutedTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                                <ComboBox x:Name="RoomFilterComboBox"
+                                          Style="{StaticResource CozyComboBoxStyle}"
+                                          Width="128"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectionChanged="ShopFilterComboBox_SelectionChanged" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="0,0,8,0">
+                                <TextBlock Text="Lapisan"
+                                           FontSize="11"
+                                           Foreground="{StaticResource CozyMutedTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                                <ComboBox x:Name="LayerFilterComboBox"
+                                          Style="{StaticResource CozyComboBoxStyle}"
+                                          Width="118"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectionChanged="ShopFilterComboBox_SelectionChanged" />
+                            </StackPanel>
+
+                            <TextBlock x:Name="ShopCountText"
+                                       Grid.Column="2"
+                                       Text="0 item"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyMutedTextBrush}"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Catalog list -->
+                    <Grid Grid.Row="1">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="0,0,2,0">
+                            <ItemsControl x:Name="ShopCatalogItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{StaticResource CozySurfaceBrush}"
+                                                BorderBrush="{StaticResource CozyBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="10,8"
+                                                Margin="0,0,0,6"
+                                                SnapsToDevicePixels="True">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Pixel preview swatch -->
+                                                <Border Grid.Column="0"
+                                                        Width="56"
+                                                        Height="38"
+                                                        Background="{StaticResource CozyBackgroundBrush}"
+                                                        BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="3"
+                                                        Margin="0,0,10,0"
+                                                        VerticalAlignment="Center">
+                                                    <Image Width="48"
+                                                           Height="32"
+                                                           Stretch="Uniform"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                           Source="{Binding PreviewImage}" />
+                                                </Border>
+
+                                                <!-- Name, layer badge, room scope, owned count -->
+                                                <StackPanel Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Margin="0,0,10,0">
+                                                    <WrapPanel>
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   FontSize="13"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource CozyTextBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="0,0,8,2" />
+                                                        <Border Background="{StaticResource CozyBackgroundBrush}"
+                                                                BorderBrush="{Binding LayerBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Padding="7,1"
+                                                                VerticalAlignment="Center"
+                                                                Margin="0,0,0,2">
+                                                            <TextBlock Text="{Binding LayerLabel}"
+                                                                       FontSize="10"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{Binding LayerBrush}" />
+                                                        </Border>
+                                                    </WrapPanel>
+
+                                                    <WrapPanel Margin="0,3,0,0">
+                                                        <TextBlock Text="{Binding RoomScopeLabel}"
+                                                                   FontSize="11"
+                                                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="0,0,10,0" />
+                                                        <Border Background="{Binding OwnedBadgeBackground}"
+                                                                BorderBrush="{Binding OwnedBadgeBorder}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Padding="7,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding OwnedLabel}"
+                                                                       FontSize="10"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{Binding OwnedBadgeForeground}" />
+                                                        </Border>
+                                                    </WrapPanel>
+                                                </StackPanel>
+
+                                                <!-- Price & Buy button -->
+                                                <StackPanel Grid.Column="2"
+                                                            Orientation="Horizontal"
+                                                            VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding PriceLabel}"
+                                                               FontSize="12.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{Binding PriceBrush}"
+                                                               VerticalAlignment="Center"
+                                                               MinWidth="58"
+                                                               TextAlignment="Right"
+                                                               Margin="0,0,10,0" />
+                                                    <Button Content="Beli"
+                                                            Style="{StaticResource PrimaryButtonStyle}"
+                                                            MinWidth="62"
+                                                            Padding="12,5"
+                                                            IsEnabled="{Binding CanBuy}"
+                                                            Tag="{Binding ItemId}"
+                                                            Click="BuyButton_Click" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <TextBlock x:Name="EmptyShopText"
+                                   Text="Tidak ada item katalog yang cocok dengan filter ini."
+                                   FontSize="12"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False"
+                                   Visibility="Collapsed" />
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab Dekor -->
+            <TabItem x:Name="DecorTabItem" Header="Dekor">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Room selector bar -->
+                    <Border Grid.Row="0"
+                            Background="{StaticResource CozySurfaceBrush}"
+                            BorderBrush="{StaticResource CozyBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="10,7"
+                            Margin="0,0,0,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <WrapPanel Grid.Column="0" VerticalAlignment="Center">
+                                <Button x:Name="RoomKitchenButton"
+                                        Content="Dapur"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="11,4"
+                                        Margin="0,0,6,0"
+                                        Tag="Unselected"
+                                        Click="RoomKitchenButton_Click" />
+                                <Button x:Name="RoomLivingButton"
+                                        Content="Ruang Utama"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="11,4"
+                                        Margin="0,0,6,0"
+                                        Tag="Unselected"
+                                        Click="RoomLivingButton_Click" />
+                                <Button x:Name="RoomBedroomButton"
+                                        Content="Kamar"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="11,4"
+                                        Margin="0,0,6,0"
+                                        Tag="Unselected"
+                                        Click="RoomBedroomButton_Click" />
+                                <Button x:Name="RoomGardenButton"
+                                        Content="Taman"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="11,4"
+                                        Tag="Unselected"
+                                        Click="RoomGardenButton_Click" />
+                            </WrapPanel>
+
+                            <TextBlock x:Name="DecorRoomSummaryText"
+                                       Grid.Column="1"
+                                       Text="0/0 slot terisi"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyMutedTextBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Room slots grouped by layer -->
+                    <ScrollViewer Grid.Row="1"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,2,0">
+                        <ItemsControl x:Name="DecorSlotsItemsControl">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <!-- Layer group heading -->
+                                        <StackPanel Visibility="{Binding GroupHeaderVisibility}"
+                                                    Margin="{Binding GroupHeaderMargin}">
+                                            <TextBlock Text="{Binding GroupHeaderLabel}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{Binding LayerBrush}" />
+                                            <Border Height="1"
+                                                    Background="{StaticResource CozySubtleBorderBrush}"
+                                                    Margin="0,3,0,5" />
+                                        </StackPanel>
+
+                                        <!-- Slot card -->
+                                        <Border Background="{StaticResource CozySurfaceBrush}"
+                                                BorderBrush="{StaticResource CozyBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="10,8"
+                                                Margin="0,0,0,6"
+                                                SnapsToDevicePixels="True">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <!-- Placed item preview swatch -->
+                                                <Border Grid.Row="0"
+                                                        Grid.RowSpan="2"
+                                                        Grid.Column="0"
+                                                        Width="56"
+                                                        Height="38"
+                                                        Background="{StaticResource CozyBackgroundBrush}"
+                                                        BorderBrush="{Binding SwatchBorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="3"
+                                                        Margin="0,0,10,0"
+                                                        VerticalAlignment="Center">
+                                                    <Grid>
+                                                        <Image Width="48"
+                                                               Height="32"
+                                                               Stretch="Uniform"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                               Source="{Binding CurrentPreviewImage}"
+                                                               Visibility="{Binding PreviewImageVisibility}" />
+                                                        <TextBlock Text="Kosong"
+                                                                   FontSize="9.5"
+                                                                   Foreground="{StaticResource CozyDisabledTextBrush}"
+                                                                   HorizontalAlignment="Center"
+                                                                   VerticalAlignment="Center"
+                                                                   Visibility="{Binding EmptySwatchVisibility}" />
+                                                    </Grid>
+                                                </Border>
+
+                                                <!-- Slot info row -->
+                                                <Grid Grid.Row="0" Grid.Column="1">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <WrapPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                        <TextBlock Text="{Binding SlotLabel}"
+                                                                   FontSize="12.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource CozyTextBrush}"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="0,0,7,0" />
+                                                        <Border Background="{StaticResource CozyBackgroundBrush}"
+                                                                BorderBrush="{Binding LayerBrush}"
+                                                                BorderThickness="1"
+                                                                CornerRadius="8"
+                                                                Padding="6,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding LayerLabel}"
+                                                                       FontSize="9.5"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{Binding LayerBrush}" />
+                                                        </Border>
+                                                    </WrapPanel>
+
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding CurrentItemLabel}"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{Binding CurrentItemBrush}"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+
+                                                <!-- Controls row: compatible inventory ComboBox + Pasang + Lepas -->
+                                                <Grid Grid.Row="1" Grid.Column="1" Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <ComboBox Grid.Column="0"
+                                                              Style="{StaticResource CozyComboBoxStyle}"
+                                                              ItemsSource="{Binding Options}"
+                                                              DisplayMemberPath="DisplayLabel"
+                                                              SelectedValuePath="ItemId"
+                                                              SelectedValue="{Binding SelectedItemId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                              IsEnabled="{Binding HasCompatibleOrOccupied}"
+                                                              Margin="0,0,6,0" />
+
+                                                    <Button Grid.Column="1"
+                                                            Content="Pasang"
+                                                            Style="{StaticResource PrimaryButtonStyle}"
+                                                            Padding="12,4"
+                                                            Margin="0,0,5,0"
+                                                            IsEnabled="{Binding HasCompatibleOrOccupied}"
+                                                            Click="PlaceButton_Click" />
+
+                                                    <Button Grid.Column="2"
+                                                            Content="Lepas"
+                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                            Padding="12,4"
+                                                            IsEnabled="{Binding IsOccupied}"
+                                                            Click="ClearSlotButton_Click" />
+                                                </Grid>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Inline status / feedback banner -->
+        <Border x:Name="StatusBannerBorder"
+                Grid.Row="2"
+                Background="{StaticResource CozyBackgroundBrush}"
+                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="10,6"
+                Margin="0,8,0,0"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusBannerText"
+                           Grid.Column="0"
+                           FontSize="11.5"
+                           Foreground="{StaticResource CozyTextBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0" />
+                <Button x:Name="DismissBannerButton"
+                        Grid.Column="1"
+                        Content="Tutup"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        FontSize="10.5"
+                        Padding="7,2"
+                        VerticalAlignment="Center"
+                        Click="DismissBannerButton_Click" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

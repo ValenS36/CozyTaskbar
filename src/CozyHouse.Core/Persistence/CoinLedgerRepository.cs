@@ -11,13 +11,22 @@ public sealed class CoinLedgerRepository(HouseDatabase database)
 {
     public const string ReasonAiTask = "task_ai";
     public const string ReasonStudyBonus = "study_bonus";
+    public const string ReasonShopPurchase = "shop_purchase";
 
     private readonly HouseDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
 
     public int GetBalance()
     {
         using var connection = _database.OpenConnection();
+        return GetBalance(connection, null);
+    }
+
+    public int GetBalance(SqliteConnection connection, SqliteTransaction? transaction)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+
         using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = "SELECT COALESCE(SUM(delta), 0) FROM coin_ledger;";
         object? result = cmd.ExecuteScalar();
         return result is null or DBNull

@@ -29,6 +29,8 @@ public sealed class EconomyAndTaskService(
     private readonly CoinLedgerRepository _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
     private readonly IClock _clock = clock ?? throw new ArgumentNullException(nameof(clock));
 
+    public event EventHandler<int>? CoinsAwarded;
+
     public static int ClampAiCoinReward(TaskDifficulty difficulty, int suggestedCoins)
     {
         (int min, int max) = difficulty switch
@@ -136,6 +138,11 @@ public sealed class EconomyAndTaskService(
         }
 
         transaction.Commit();
+        if (coinsToAward > 0)
+        {
+            CoinsAwarded?.Invoke(this, coinsToAward);
+        }
+
         return coinsToAward;
     }
 

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CozyHouse.App.Rendering;
+using CozyHouse.Core.Characters;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Persistence;
 using CozyHouse.Core.Simulation;
@@ -32,6 +33,7 @@ public partial class OverlayWindow : Window
 
     private const double SpeechBubbleDurationSeconds = 3.5;
     private const double MaxFrameDeltaSeconds = 0.1;
+    private const double AnimTimeWrapSeconds = 3600.0;
     private const int MaxSpeechBubbleLength = 34;
     private const string CharacterGreetingMessage = "Halo! Senang bertemu lagi.";
 
@@ -47,11 +49,14 @@ public partial class OverlayWindow : Window
     private readonly CharacterStateRepository _characterStateRepository;
     private readonly DispatcherTimer _timer;
     private readonly Stopwatch _interactionStopwatch = Stopwatch.StartNew();
+    private readonly Dictionary<RoomId, IReadOnlyList<PlacedItem>> _placedItemsByRoom = new();
 
     private OverlaySettings _settings;
+    private ActiveCharacterSpriteSet? _activeSpriteSet;
     private int _currentScale;
     private int _currentTargetFps = -1;
     private long _lastTickTimestamp;
+    private double _animTimeSeconds;
     private bool _isHidden;
     private bool _isClosed;
     private bool _allowClose;
@@ -282,6 +287,90 @@ public partial class OverlayWindow : Window
         }
     }
 
+    public void SetRoomDecor(RoomId roomId, IReadOnlyList<PlacedItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetRoomDecor(roomId, items));
+            return;
+        }
+
+        _placedItemsByRoom[roomId] = items;
+
+        if (!_isHidden && roomId == _engine.ActiveViewedRoom)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
+
+    public void SetActiveCharacterSpriteSet(ActiveCharacterSpriteSet? spriteSet)
+    {
+        if (_isClosed)
+        {
+            spriteSet?.Dispose();
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetActiveCharacterSpriteSet(spriteSet));
+            return;
+        }
+
+        ActiveCharacterSpriteSet? previous = _activeSpriteSet;
+        if (ReferenceEquals(previous, spriteSet))
+        {
+            return;
+        }
+
+        _activeSpriteSet = spriteSet;
+        previous?.Dispose();
+
+        if (!_isHidden)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
+
+    public void SetActiveCharacterId(string characterId)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetActiveCharacterId(characterId));
+            return;
+        }
+
+        string normalized = string.IsNullOrWhiteSpace(characterId)
+            ? CharacterPackValidator.StarterCharacterId
+            : characterId.Trim();
+
+        _settings = _settings with { ActiveCharacterId = normalized };
+        _settingsRepository.Save(_settings);
+
+        CharacterState snapshot = _engine.CaptureCharacterState(normalized);
+        _characterStateRepository.Save(snapshot);
+    }
+
+    internal void DisposeActiveCharacterSpriteSet()
+    {
+        ActiveCharacterSpriteSet? previous = _activeSpriteSet;
+        _activeSpriteSet = null;
+        previous?.Dispose();
+    }
+
     public void AllowClose() => _allowClose = true;
 
     public void SaveState()
@@ -328,6 +417,8 @@ public partial class OverlayWindow : Window
         Closed -= OnWindowClosed;
         _timer.Stop();
         _timer.Tick -= OnRenderTimerTick;
+        DisposeActiveCharacterSpriteSet();
+        _placedItemsByRoom.Clear();
     }
 
     private void OnRenderTimerTick(object? sender, EventArgs e)
@@ -342,6 +433,7 @@ public partial class OverlayWindow : Window
         double rawDelta = (now - _lastTickTimestamp) / (double)Stopwatch.Frequency;
         _lastTickTimestamp = now;
         double deltaSeconds = Math.Clamp(rawDelta, 0.0, MaxFrameDeltaSeconds);
+        _animTimeSeconds = (_animTimeSeconds + deltaSeconds) % AnimTimeWrapSeconds;
 
         if (_speechBubbleRemainingSeconds > 0)
         {
@@ -367,7 +459,13 @@ public partial class OverlayWindow : Window
 
     private void RenderCurrentFrame()
     {
-        SKBitmap frame = _renderer.RenderFrame(_engine, _speechBubbleText);
+        _placedItemsByRoom.TryGetValue(_engine.ActiveViewedRoom, out IReadOnlyList<PlacedItem>? placedItems);
+        SKBitmap frame = _renderer.RenderFrame(
+            _engine,
+            _speechBubbleText,
+            placedItems,
+            _activeSpriteSet,
+            _animTimeSeconds);
         CanvasControl.Present(frame, _currentScale);
     }
 
@@ -681,8 +779,17 @@ public partial class OverlayWindow : Window
         ToolRequested?.Invoke(this, "chat");
     }
 
-    private void ShopButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Toko dekorasi hadir di M4.");
-    private void DecorButton_Click(object sender, RoutedEventArgs e) => ShowSpeechBubble("Mode Dekor hadir di M4.");
+    private void ShopButton_Click(object sender, RoutedEventArgs e)
+    {
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "shop");
+    }
+
+    private void DecorButton_Click(object sender, RoutedEventArgs e)
+    {
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "decor");
+    }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {

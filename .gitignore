@@ -7,3 +7,4 @@ data/cozyhouse.db
 data/cozyhouse.db-wal
 data/cozyhouse.db-shm
 *.log
+__pycache__/
