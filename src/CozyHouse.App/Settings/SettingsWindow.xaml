@@ -417,7 +417,183 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 5. Lokasi Data -->
+                <!-- 5. Suara & TTS Karakter -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Suara &amp; TTS Karakter"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <CheckBox x:Name="SoundEnabledCheckBox"
+                                  Content="Aktifkan suara &amp; efek rumah"
+                                  Style="{StaticResource CozyCheckBoxStyle}"
+                                  Margin="0,0,0,4" />
+                        <CheckBox x:Name="VoiceClipsEnabledCheckBox"
+                                  Content="Putar klip suara lokal karakter (voices/)"
+                                  Style="{StaticResource CozyCheckBoxStyle}"
+                                  Margin="0,0,0,4" />
+                        <CheckBox x:Name="SfxEnabledCheckBox"
+                                  Content="Efek suara rumah halus (SFX)"
+                                  Style="{StaticResource CozyCheckBoxStyle}"
+                                  Margin="0,0,0,4" />
+                        <CheckBox x:Name="AutoSpeakChatCheckBox"
+                                  Content="Bacakan balasan Chat AI otomatis (TTS)"
+                                  Style="{StaticResource CozyCheckBoxStyle}"
+                                  Margin="0,0,0,8" />
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="40" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Volume"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyMutedTextBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <Slider x:Name="VolumeSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    TickFrequency="5"
+                                    IsSnapToTickEnabled="False"
+                                    VerticalAlignment="Center"
+                                    ValueChanged="VolumeSlider_ValueChanged" />
+                            <TextBlock x:Name="VolumePercentText"
+                                       Grid.Column="2"
+                                       Text="80%"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyTextBrush}"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <TextBlock Text="Provider TTS (untuk balasan Chat AI dinamis)"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <ComboBox x:Name="TtsProviderComboBox"
+                                  Style="{StaticResource CozyComboBoxStyle}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Value"
+                                  Margin="0,0,0,8"
+                                  SelectionChanged="TtsProviderComboBox_SelectionChanged" />
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="96" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Model TTS"
+                                           Style="{StaticResource FieldLabelStyle}" />
+                                <TextBox x:Name="TtsModelTextBox"
+                                         Style="{StaticResource CozyTextBoxStyle}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Bahasa"
+                                           Style="{StaticResource FieldLabelStyle}" />
+                                <TextBox x:Name="TtsLanguageTextBox"
+                                         Style="{StaticResource CozyTextBoxStyle}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Voice ID / Preset"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="TtsVoiceTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 Margin="0,0,0,6" />
+
+                        <TextBlock Text="Gaya suara (style prompt TTS)"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="TtsStyleTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 Margin="0,0,0,6" />
+
+                        <StackPanel x:Name="CustomTtsEndpointPanel"
+                                    Margin="0,0,0,8"
+                                    Visibility="Collapsed">
+                            <TextBlock Text="Endpoint TTS Kustom (https:// atau localhost)"
+                                       Style="{StaticResource FieldLabelStyle}" />
+                            <TextBox x:Name="CustomTtsEndpointTextBox"
+                                     Style="{StaticResource CozyTextBoxStyle}" />
+                        </StackPanel>
+
+                        <WrapPanel Margin="0,2,0,8">
+                            <Button x:Name="TestTtsButton"
+                                    Content="Tes Suara TTS"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="TestTtsButton_Click" />
+                            <Button x:Name="OpenVoicesFolderButton"
+                                    Content="Buka Folder Suara"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,0,4"
+                                    Click="OpenVoicesFolderButton_Click" />
+                        </WrapPanel>
+
+                        <Border Background="{StaticResource CozyBackgroundBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="8,7">
+                            <StackPanel>
+                                <TextBlock Text="Gemini Voice Design (buat suara custom dari teks)"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource CozyAccentBrush}"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="Deskripsi karakter suara (contoh bahasa Jepang/Inggris)"
+                                           Style="{StaticResource FieldLabelStyle}" />
+                                <TextBox x:Name="VoiceDesignPromptTextBox"
+                                         Style="{StaticResource CozyTextBoxStyle}"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         MinHeight="46"
+                                         MaxHeight="84"
+                                         Padding="7,5"
+                                         Margin="0,0,0,6"
+                                         Text="A calm, warm, polite young Japanese woman with a soothing, clear voice suitable for a cozy companion." />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="105" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="VoiceDesignGenderComboBox"
+                                              Grid.Column="0"
+                                              Style="{StaticResource CozyComboBoxStyle}"
+                                              DisplayMemberPath="Label"
+                                              SelectedValuePath="Value" />
+                                    <Button x:Name="CreateDesignedVoiceButton"
+                                            Grid.Column="2"
+                                            Content="Buat Suara (Voice Design)"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Padding="10,4"
+                                            Click="CreateDesignedVoiceButton_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="AudioStatusBorder"
+                                Background="{StaticResource CozyBackgroundBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="8,5"
+                                Margin="0,6,0,0"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="AudioStatusText"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 6. Lokasi Data -->
                 <Border Style="{StaticResource SectionCardStyle}"
                         Margin="0,0,0,2">
                     <StackPanel>

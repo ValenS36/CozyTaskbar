@@ -52,6 +52,10 @@ public partial class OverlayWindow : Window
     private static readonly SolidColorBrush OutlineBorderBrush = CreateFrozenBrush(0x1E, 0x13, 0x10);
     private static readonly SolidColorBrush CreamTextBrush = CreateFrozenBrush(0xF2, 0xDE, 0xC4);
     private static readonly SolidColorBrush ActiveAccentBrush = CreateFrozenBrush(0xF2, 0xC9, 0x6B);
+    private static readonly Geometry SoundOnGeometry = CreateFrozenGeometry(
+        "M 1.5,4.5 L 3.8,4.5 L 6.5,2.2 L 6.5,9.8 L 3.8,7.5 L 1.5,7.5 Z M 8.3,4.1 A 2.8,2.8 0 0 1 8.3,7.9 M 9.8,2.5 A 4.8,4.8 0 0 1 9.8,9.5");
+    private static readonly Geometry SoundOffGeometry = CreateFrozenGeometry(
+        "M 1.5,4.5 L 3.8,4.5 L 6.5,2.2 L 6.5,9.8 L 3.8,7.5 L 1.5,7.5 Z M 8.2,4.1 L 11,7.9 M 11,4.1 L 8.2,7.9");
 
     private readonly HouseStateEngine _engine;
     private readonly HouseSceneRenderer _renderer;
@@ -74,6 +78,7 @@ public partial class OverlayWindow : Window
     private string? _speechBubbleText;
     private double _speechBubbleRemainingSeconds;
     private bool _isInteractiveMode;
+    private bool _isSoundEnabled = true;
     private double? _lastHeadpatCursorX;
     private double _headpatAccumulatedDistance;
     private double _headpatCooldownRemaining;
@@ -84,7 +89,8 @@ public partial class OverlayWindow : Window
         HouseSceneRenderer renderer,
         SettingsRepository settingsRepository,
         CharacterStateRepository characterStateRepository,
-        OverlaySettings initialSettings)
+        OverlaySettings initialSettings,
+        bool initialSoundEnabled = true)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(renderer);
@@ -117,8 +123,10 @@ public partial class OverlayWindow : Window
             StartRoom = _engine.ActiveViewedRoom
         };
 
+        _isSoundEnabled = initialSoundEnabled;
         UpdateRoomTabsUi();
         UpdateInteractiveButtonUi();
+        UpdateSoundButtonUi();
         RenderCurrentFrame();
 
         Loaded += OnWindowLoaded;
@@ -128,6 +136,25 @@ public partial class OverlayWindow : Window
     public event EventHandler<int>? ScaleChanged;
     public event EventHandler<bool>? HiddenStateChanged;
     public event EventHandler<string>? ToolRequested;
+    public event EventHandler? SoundToggleRequested;
+    public event EventHandler<VoiceCueKind>? VoiceCueTriggered;
+
+    public void SetSoundEnabledDisplay(bool enabled)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetSoundEnabledDisplay(enabled));
+            return;
+        }
+
+        _isSoundEnabled = enabled;
+        UpdateSoundButtonUi();
+    }
 
     public bool IsHidden => _isHidden;
     public int CurrentScale => _currentScale;
@@ -553,10 +580,10 @@ public partial class OverlayWindow : Window
         Height = canvasHeight + HudHeight;
 
         bool isCompact = scale == 1;
-        double tabFontSize = isCompact ? 9.0 : 10.5;
-        Thickness tabPadding = isCompact ? new Thickness(4, 1, 4, 1) : new Thickness(7, 2, 7, 2);
+        double tabFontSize = isCompact ? 8.5 : 10.5;
+        Thickness tabPadding = isCompact ? new Thickness(3, 1, 3, 1) : new Thickness(7, 2, 7, 2);
         Thickness tabMargin = isCompact ? new Thickness(0, 0, 1, 0) : new Thickness(0, 0, 2, 0);
-        double iconWidth = isCompact ? 15 : 22;
+        double iconWidth = isCompact ? 14 : 22;
         double iconHeight = 20;
 
         ApplyTabLayout(KitchenTabButton, tabFontSize, tabPadding, tabMargin);
@@ -565,6 +592,7 @@ public partial class OverlayWindow : Window
         ApplyTabLayout(GardenTabButton, tabFontSize, tabPadding, new Thickness(0));
 
         ApplyIconLayout(InteractiveButton, iconWidth, iconHeight);
+        ApplyIconLayout(SoundButton, iconWidth, iconHeight);
         ApplyIconLayout(FocusButton, iconWidth, iconHeight);
         ApplyIconLayout(ChatButton, iconWidth, iconHeight);
         ApplyIconLayout(ShopButton, iconWidth, iconHeight);
@@ -756,6 +784,40 @@ public partial class OverlayWindow : Window
         return brush;
     }
 
+    private static Geometry CreateFrozenGeometry(string pathData)
+    {
+        Geometry geometry = Geometry.Parse(pathData);
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private void UpdateSoundButtonUi()
+    {
+        SoundIconPath.Data = _isSoundEnabled ? SoundOnGeometry : SoundOffGeometry;
+        SoundButton.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
+        SoundButton.ToolTip = _isSoundEnabled
+            ? "Suara: Aktif (klik untuk bisukan)"
+            : "Suara: Dibisukan (klik untuk aktifkan)";
+    }
+
+    private static VoiceCueKind GetGreetingCue(int hour) => hour switch
+    {
+        >= 5 and <= 10 => VoiceCueKind.GreetMorning,
+        >= 11 and <= 14 => VoiceCueKind.GreetAfternoon,
+        >= 15 and <= 17 => VoiceCueKind.GreetEvening,
+        _ => VoiceCueKind.GreetNight
+    };
+
+    private static VoiceCueKind MapActivityToCue(CharacterFsmState activity) => activity switch
+    {
+        CharacterFsmState.Cook => VoiceCueKind.Cook,
+        CharacterFsmState.Eat => VoiceCueKind.Eat,
+        CharacterFsmState.Study => VoiceCueKind.Study,
+        CharacterFsmState.Sleep => VoiceCueKind.Sleep,
+        CharacterFsmState.TendGarden => VoiceCueKind.TendGarden,
+        _ => VoiceCueKind.Click
+    };
+
     private void UpdateInteractiveButtonUi()
     {
         if (_isInteractiveMode)
@@ -820,6 +882,7 @@ public partial class OverlayWindow : Window
                 string message = HeadpatMessages[_headpatMessageIndex % HeadpatMessages.Length];
                 _headpatMessageIndex++;
                 ShowSpeechBubble(message);
+                VoiceCueTriggered?.Invoke(this, VoiceCueKind.Headpat);
             }
         }
         else
@@ -851,7 +914,9 @@ public partial class OverlayWindow : Window
                 }
                 else
                 {
-                    ShowSpeechBubble(GetTimeOfDayGreeting(DateTime.Now.Hour));
+                    int hour = DateTime.Now.Hour;
+                    ShowSpeechBubble(GetTimeOfDayGreeting(hour));
+                    VoiceCueTriggered?.Invoke(this, GetGreetingCue(hour));
                 }
 
                 e.Handled = true;
@@ -870,6 +935,7 @@ public partial class OverlayWindow : Window
                     _lastObservedCharacterRoom = _engine.CharacterRoom;
                     UpdateRoomTabsUi();
                     ShowSpeechBubble(bubble);
+                    VoiceCueTriggered?.Invoke(this, MapActivityToCue(activity));
                     e.Handled = true;
                 }
                 else if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
@@ -946,6 +1012,13 @@ public partial class OverlayWindow : Window
         ResetHeadpatTracking();
         UpdateInteractiveButtonUi();
         ShowSpeechBubble(_isInteractiveMode ? "Mode interaktif aktif!" : "Mode interaktif dimatikan.");
+        VoiceCueTriggered?.Invoke(this, VoiceCueKind.Click);
+    }
+
+    private void SoundButton_Click(object sender, RoutedEventArgs e)
+    {
+        RegisterInteraction();
+        SoundToggleRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void HudBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

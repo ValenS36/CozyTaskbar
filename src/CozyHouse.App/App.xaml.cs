@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CozyHouse.App.Ai;
+using CozyHouse.App.Audio;
 using CozyHouse.App.Decor;
 using CozyHouse.App.Overlay;
 using CozyHouse.App.Productivity;
@@ -44,10 +45,14 @@ public partial class App : WpfApplication
     private NotesService? _notesService;
     private BookshelfService? _bookshelfService;
     private AiSettingsRepository? _aiSettingsRepository;
+    private AudioSettingsRepository? _audioSettingsRepository;
     private ChatMessageRepository? _chatMessageRepository;
     private DpapiSecretStore? _secretStore;
     private AiClientService? _aiClientService;
+    private TtsClientService? _ttsClientService;
+    private HouseAudioService? _audioService;
     private AiSettings _aiSettings = AiSettings.CreateDefault();
+    private AudioSettings _audioSettings = AudioSettings.CreateDefault();
     private string _activeCharacterId = string.Empty;
     private string _charactersDirectory = string.Empty;
     private AiChatWindow? _openChatWindow;
@@ -87,6 +92,7 @@ public partial class App : WpfApplication
             var notesRepository = new NotesRepository(database);
             var booksRepository = new BooksRepository(database);
             _aiSettingsRepository = new AiSettingsRepository(database);
+            _audioSettingsRepository = new AudioSettingsRepository(database);
             _chatMessageRepository = new ChatMessageRepository(database);
 
             var clock = new SystemClock();
@@ -96,6 +102,7 @@ public partial class App : WpfApplication
             OverlaySettings loadedSettings = settingsRepository.Load();
             CharacterState loadedCharacter = characterStateRepository.Load();
             _aiSettings = _aiSettingsRepository.Load();
+            _audioSettings = _audioSettingsRepository.Load();
             _secretStore = new DpapiSecretStore(DpapiSecretStore.GetDefaultSecretPath());
             _httpClient = new HttpClient(new SocketsHttpHandler
             {
@@ -103,6 +110,12 @@ public partial class App : WpfApplication
                 PooledConnectionLifetime = TimeSpan.FromMinutes(15)
             });
             _aiClientService = new AiClientService(_httpClient, _secretStore);
+            _ttsClientService = new TtsClientService(_httpClient, _secretStore);
+            _audioService = new HouseAudioService(
+                Dispatcher,
+                _ttsClientService,
+                _audioSettings,
+                _aiSettings);
 
             int scale = ScreenBoundsClamp.NormalizeScale(loadedSettings.Scale);
             Rect workAreaRect = SystemParameters.WorkArea;
@@ -173,7 +186,8 @@ public partial class App : WpfApplication
                 _renderer,
                 settingsRepository,
                 characterStateRepository,
-                clampedSettings);
+                clampedSettings,
+                _audioSettings.SoundEnabled);
 
             foreach (RoomId room in Enum.GetValues<RoomId>())
             {
@@ -193,6 +207,8 @@ public partial class App : WpfApplication
             _overlayWindow.ScaleChanged += OnWindowScaleChanged;
             _overlayWindow.HiddenStateChanged += OnWindowHiddenStateChanged;
             _overlayWindow.ToolRequested += OnToolRequested;
+            _overlayWindow.SoundToggleRequested += OnOverlaySoundToggleRequested;
+            _overlayWindow.VoiceCueTriggered += OnOverlayVoiceCueTriggered;
 
             _focusTickTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
             {
@@ -283,6 +299,8 @@ public partial class App : WpfApplication
             if (_overlayWindow is not null)
             {
                 _overlayWindow.ToolRequested -= OnToolRequested;
+                _overlayWindow.SoundToggleRequested -= OnOverlaySoundToggleRequested;
+                _overlayWindow.VoiceCueTriggered -= OnOverlayVoiceCueTriggered;
             }
         });
 
@@ -313,6 +331,13 @@ public partial class App : WpfApplication
                 _toolWindowManager.Dispose();
                 _toolWindowManager = null;
             }
+        });
+
+        RunCleanupSafe("dispose audio service", () =>
+        {
+            _audioService?.Dispose();
+            _audioService = null;
+            _ttsClientService = null;
         });
 
         RunCleanupSafe("dispose http client", () =>
@@ -373,6 +398,7 @@ public partial class App : WpfApplication
         _openShopDecorWindow?.RefreshState();
         _openChatWindow?.RefreshHeaderState();
         _overlayWindow?.TriggerCharacterCelebration($"+{coins} koin! Keren!");
+        _audioService?.PlayCue(VoiceCueKind.TaskReward);
     }
 
     private void OnFocusTimerTick(object? sender, EventArgs e) =>
@@ -388,19 +414,25 @@ public partial class App : WpfApplication
         {
             _openShopDecorWindow?.RefreshState();
         }
-        PlaySoftNotificationSound();
+        PlaySoftNotificationSound(VoiceCueKind.PomodoroDone);
     }
 
     private void OnStudyBreakCompleted(object? sender, EventArgs e)
     {
         _overlayWindow?.ShowNotificationBubble("Istirahat selesai, siap fokus!");
-        PlaySoftNotificationSound();
+        PlaySoftNotificationSound(VoiceCueKind.BreakDone);
     }
 
-    private void PlaySoftNotificationSound()
+    private void PlaySoftNotificationSound(VoiceCueKind cue)
     {
         if (_aiSettings.MuteNotifications)
         {
+            return;
+        }
+
+        if (_audioService is not null)
+        {
+            _audioService.PlayCue(cue);
             return;
         }
 
@@ -503,7 +535,8 @@ public partial class App : WpfApplication
                 _clock,
                 _activeCharacterId,
                 BuildAiHouseContext,
-                () => _secretStore.HasSecret));
+                () => _secretStore.HasSecret,
+                _audioService is null ? null : (text, ct) => _audioService.SpeakTextAsync(text, ct)));
 
         AttachChatWindowEvents(window);
     }
@@ -519,6 +552,7 @@ public partial class App : WpfApplication
         _openChatWindow = window;
         _openChatClosedHandler = (_, _) => DetachChatWindowEvents();
         window.CharacterReplied += OnCharacterAiReplied;
+        window.CharacterRepliedFullText += OnCharacterAiRepliedFullText;
         window.Closed += _openChatClosedHandler;
     }
 
@@ -535,6 +569,7 @@ public partial class App : WpfApplication
         _openChatClosedHandler = null;
 
         window.CharacterReplied -= OnCharacterAiReplied;
+        window.CharacterRepliedFullText -= OnCharacterAiRepliedFullText;
         if (closedHandler is not null)
         {
             window.Closed -= closedHandler;
@@ -543,6 +578,54 @@ public partial class App : WpfApplication
 
     private void OnCharacterAiReplied(object? sender, string summary) =>
         _overlayWindow?.HandleCharacterAiReply(summary);
+
+    private void OnCharacterAiRepliedFullText(object? sender, string fullText)
+    {
+        if (_audioService is null ||
+            !_audioSettings.SoundEnabled ||
+            !_audioSettings.AutoSpeakChat ||
+            _audioSettings.TtsProvider == TtsProviderKind.Disabled)
+        {
+            return;
+        }
+
+        _ = SpeakChatReplySafelyAsync(fullText);
+    }
+
+    private async Task SpeakChatReplySafelyAsync(string text)
+    {
+        if (_audioService is null)
+        {
+            return;
+        }
+
+        try
+        {
+            AiResult<bool> result = await _audioService.SpeakTextAsync(text);
+            if (!result.IsSuccess && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+            {
+                Trace.TraceWarning($"Auto-speak TTS skipped/failed: {result.ErrorMessage}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"Auto-speak TTS error: {ex.Message}");
+        }
+    }
+
+    private void OnOverlaySoundToggleRequested(object? sender, EventArgs e)
+    {
+        _audioSettings = _audioSettings with { SoundEnabled = !_audioSettings.SoundEnabled };
+        _audioSettingsRepository?.Save(_audioSettings);
+        _audioService?.UpdateSettings(_audioSettings, _aiSettings);
+        _overlayWindow?.SetSoundEnabledDisplay(_audioSettings.SoundEnabled);
+        _openSettingsWindow?.UpdateSoundEnabledDisplay(_audioSettings.SoundEnabled);
+        _overlayWindow?.ShowNotificationBubble(
+            _audioSettings.SoundEnabled ? "Suara diaktifkan." : "Suara dibisukan.");
+    }
+
+    private void OnOverlayVoiceCueTriggered(object? sender, VoiceCueKind cue) =>
+        _audioService?.PlayCue(cue);
 
     private void OpenSettingsWindow()
     {
@@ -566,7 +649,11 @@ public partial class App : WpfApplication
                 () => _overlayWindow?.ResetPosition(),
                 _activeCharacterId,
                 _charactersDirectory,
-                HandleCharacterSelected));
+                HandleCharacterSelected,
+                _audioSettingsRepository,
+                _ttsClientService,
+                path => _audioService?.PlayFile(path) == true,
+                OnAudioSettingsSaved));
 
         AttachSettingsWindowEvents(window);
     }
@@ -639,6 +726,7 @@ public partial class App : WpfApplication
         if (items.Count > previousCount && _engine is not null && room == _engine.ActiveViewedRoom)
         {
             _overlayWindow.TriggerCharacterCelebration("Wah, ruangannya makin rapi!");
+            _audioService?.PlayCue(VoiceCueKind.DecorPlaced);
         }
     }
 
@@ -653,19 +741,22 @@ public partial class App : WpfApplication
             string.Equals(_activeCharacterId, CharacterPackValidator.StarterCharacterId, StringComparison.Ordinal))
         {
             _activeCharacterId = CharacterPackValidator.StarterCharacterId;
+            _audioService?.SetCharacterVoiceClips(null);
             return;
         }
 
-        ActiveCharacterSpriteSet? spriteSet = TryLoadCharacterSpriteSet(_activeCharacterId, out string? errorMessage);
+        ActiveCharacterSpriteSet? spriteSet = TryLoadCharacterSpriteSet(_activeCharacterId, out LoadedCharacterPackInfo? packInfo, out string? errorMessage);
         if (spriteSet is not null)
         {
             _overlayWindow.SetActiveCharacterSpriteSet(spriteSet);
+            _audioService?.SetCharacterVoiceClips(packInfo?.ResolvedVoiceFiles);
             return;
         }
 
         Trace.TraceWarning(
             $"Failed to load saved custom character '{_activeCharacterId}', falling back to starter: {errorMessage}");
         _activeCharacterId = CharacterPackValidator.StarterCharacterId;
+        _audioService?.SetCharacterVoiceClips(null);
         _overlayWindow.SetActiveCharacterId(_activeCharacterId);
     }
 
@@ -683,25 +774,31 @@ public partial class App : WpfApplication
         if (string.Equals(normalized, CharacterPackValidator.StarterCharacterId, StringComparison.Ordinal))
         {
             _overlayWindow.SetActiveCharacterSpriteSet(null);
+            _audioService?.SetCharacterVoiceClips(null);
             _activeCharacterId = CharacterPackValidator.StarterCharacterId;
             _overlayWindow.SetActiveCharacterId(_activeCharacterId);
             return (true, null);
         }
 
-        ActiveCharacterSpriteSet? spriteSet = TryLoadCharacterSpriteSet(normalized, out string? errorMessage);
+        ActiveCharacterSpriteSet? spriteSet = TryLoadCharacterSpriteSet(normalized, out LoadedCharacterPackInfo? packInfo, out string? errorMessage);
         if (spriteSet is null)
         {
             return (false, errorMessage ?? $"Gagal memuat paket karakter '{normalized}'.");
         }
 
         _overlayWindow.SetActiveCharacterSpriteSet(spriteSet);
+        _audioService?.SetCharacterVoiceClips(packInfo?.ResolvedVoiceFiles);
         _activeCharacterId = normalized;
         _overlayWindow.SetActiveCharacterId(_activeCharacterId);
         return (true, null);
     }
 
-    private ActiveCharacterSpriteSet? TryLoadCharacterSpriteSet(string characterId, out string? errorMessage)
+    private ActiveCharacterSpriteSet? TryLoadCharacterSpriteSet(
+        string characterId,
+        out LoadedCharacterPackInfo? loadedPack,
+        out string? errorMessage)
     {
+        loadedPack = null;
         CharacterPackScanResult scanResult = CharacterPackScanner.ScanDirectory(_charactersDirectory);
         LoadedCharacterPackInfo? match = null;
 
@@ -722,6 +819,7 @@ public partial class App : WpfApplication
             return null;
         }
 
+        loadedPack = match;
         return ActiveCharacterSpriteSet.Load(match, out errorMessage);
     }
 
@@ -761,7 +859,15 @@ public partial class App : WpfApplication
     private void OnSettingsSaved(object? sender, AiSettings savedSettings)
     {
         _aiSettings = savedSettings;
+        _audioService?.UpdateSettings(_audioSettings, _aiSettings);
         _openChatWindow?.RefreshHeaderState();
+    }
+
+    private void OnAudioSettingsSaved(AudioSettings savedAudio)
+    {
+        _audioSettings = savedAudio;
+        _audioService?.UpdateSettings(_audioSettings, _aiSettings);
+        _overlayWindow?.SetSoundEnabledDisplay(_audioSettings.SoundEnabled);
     }
 
     private AiHouseContext BuildAiHouseContext() => new(

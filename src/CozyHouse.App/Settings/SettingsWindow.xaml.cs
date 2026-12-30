@@ -42,6 +42,19 @@ public partial class SettingsWindow : Window
         new(AiProviderKind.Gemini, "Gemini")
     ];
 
+    private static readonly TtsProviderOption[] TtsProviderOptions =
+    [
+        new(TtsProviderKind.Disabled, "Nonaktif"),
+        new(TtsProviderKind.Gemini, "Gemini TTS"),
+        new(TtsProviderKind.CustomHttp, "HTTP TTS Kustom")
+    ];
+
+    private static readonly VoiceGenderOption[] VoiceGenderOptions =
+    [
+        new("female", "Perempuan"),
+        new("male", "Laki-laki")
+    ];
+
     private readonly AiSettingsRepository _aiSettingsRepo;
     private readonly ISecretStore _secretStore;
     private readonly AiClientService _aiClient;
@@ -49,13 +62,19 @@ public partial class SettingsWindow : Window
     private readonly Action _onResetPosition;
     private readonly string _charactersDirectory;
     private readonly Func<string, (bool IsSuccess, string? ErrorMessage)>? _onCharacterSelected;
+    private readonly AudioSettingsRepository? _audioSettingsRepo;
+    private readonly TtsClientService? _ttsClient;
+    private readonly Func<string, bool>? _onPlayAudioFile;
+    private readonly Action<AudioSettings>? _onAudioSettingsSaved;
 
     private CancellationTokenSource? _testConnectionCts;
+    private CancellationTokenSource? _audioActionCts;
     private IReadOnlyList<CharacterOption> _characterOptions = [];
     private IReadOnlyList<string> _lastCharacterScanErrors = [];
     private string _activeCharacterId;
     private int _currentScale;
     private bool _isTestingConnection;
+    private bool _isAudioActionBusy;
     private bool _isInitializing;
     private bool _isClosed;
 
@@ -68,7 +87,11 @@ public partial class SettingsWindow : Window
         Action onResetPosition,
         string? activeCharacterId = null,
         string? charactersDirectory = null,
-        Func<string, (bool IsSuccess, string? ErrorMessage)>? onCharacterSelected = null)
+        Func<string, (bool IsSuccess, string? ErrorMessage)>? onCharacterSelected = null,
+        AudioSettingsRepository? audioSettingsRepo = null,
+        TtsClientService? ttsClient = null,
+        Func<string, bool>? onPlayAudioFile = null,
+        Action<AudioSettings>? onAudioSettingsSaved = null)
     {
         ArgumentNullException.ThrowIfNull(aiSettingsRepo);
         ArgumentNullException.ThrowIfNull(secretStore);
@@ -82,6 +105,10 @@ public partial class SettingsWindow : Window
         _onScaleSelected = onScaleSelected;
         _onResetPosition = onResetPosition;
         _onCharacterSelected = onCharacterSelected;
+        _audioSettingsRepo = audioSettingsRepo;
+        _ttsClient = ttsClient;
+        _onPlayAudioFile = onPlayAudioFile;
+        _onAudioSettingsSaved = onAudioSettingsSaved;
         _activeCharacterId = string.IsNullOrWhiteSpace(activeCharacterId)
             ? CharacterPackValidator.StarterCharacterId
             : activeCharacterId.Trim();
@@ -92,12 +119,17 @@ public partial class SettingsWindow : Window
         InitializeComponent();
 
         ProviderComboBox.ItemsSource = ProviderOptions;
+        TtsProviderComboBox.ItemsSource = TtsProviderOptions;
+        VoiceDesignGenderComboBox.ItemsSource = VoiceGenderOptions;
+        VoiceDesignGenderComboBox.SelectedIndex = 0;
         DataLocationTextBox.Text = GetDataDirectoryPath();
 
         LoadCurrentSettings();
+        LoadCurrentAudioSettings();
         ApplyScaleHighlight(_currentScale);
         RefreshApiKeyStatus();
         UpdateProviderHints();
+        UpdateTtsProviderUi();
         ValidateEndpointLive();
         RefreshCharacterPacks(showStatusMessage: false);
 
@@ -142,12 +174,38 @@ public partial class SettingsWindow : Window
         RefreshActiveCharacterBadge();
     }
 
+    public void UpdateSoundEnabledDisplay(bool enabled)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => UpdateSoundEnabledDisplay(enabled));
+            return;
+        }
+
+        bool previous = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            SoundEnabledCheckBox.IsChecked = enabled;
+        }
+        finally
+        {
+            _isInitializing = previous;
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         if (!_isClosed)
         {
             _isClosed = true;
             CancelAndDisposeTestRequest();
+            CancelAndDisposeAudioRequest();
         }
 
         base.OnClosed(e);
@@ -755,6 +813,15 @@ public partial class SettingsWindow : Window
             ValidateEndpointLive();
             SettingsSaved?.Invoke(this, saved);
 
+            if (_audioSettingsRepo is not null)
+            {
+                AudioSettings audioCandidate = BuildAudioSettingsFromInputs();
+                _audioSettingsRepo.Save(audioCandidate);
+                AudioSettings savedAudio = _audioSettingsRepo.Load();
+                ApplyAudioSettingsToInputs(savedAudio);
+                _onAudioSettingsSaved?.Invoke(savedAudio);
+            }
+
             if (ApiKeyPasswordBox.Password.Length > 0)
             {
                 ShowBanner(
@@ -928,8 +995,12 @@ public partial class SettingsWindow : Window
             string warningSuffix = pack.Warnings.Count > 0
                 ? $" | {pack.Warnings.Count} fallback"
                 : string.Empty;
+            int voiceClipCount = pack.ResolvedVoiceFiles?.Values.Sum(list => list.Count) ?? 0;
+            string voiceSuffix = voiceClipCount > 0
+                ? $" | {voiceClipCount} klip suara"
+                : string.Empty;
             SelectedCharacterInfoText.Text =
-                $"ID: {manifest.Id} | Frame: {manifest.FrameWidth}x{manifest.FrameHeight} px{warningSuffix}";
+                $"ID: {manifest.Id} | Frame: {manifest.FrameWidth}x{manifest.FrameHeight} px{voiceSuffix}{warningSuffix}";
             ApplyPersonaButton.IsEnabled = true;
         }
         else
@@ -1125,6 +1196,27 @@ public partial class SettingsWindow : Window
             copiedFields.Add("System Prompt");
         }
 
+        if (manifest.Voice is { } voice)
+        {
+            if (!string.IsNullOrWhiteSpace(voice.GeminiVoice))
+            {
+                TtsVoiceTextBox.Text = voice.GeminiVoice.Trim();
+                copiedFields.Add("Voice ID");
+            }
+
+            if (!string.IsNullOrWhiteSpace(voice.LanguageCode))
+            {
+                TtsLanguageTextBox.Text = voice.LanguageCode.Trim();
+                copiedFields.Add("Bahasa TTS");
+            }
+
+            if (!string.IsNullOrWhiteSpace(voice.GeminiStyle))
+            {
+                TtsStyleTextBox.Text = voice.GeminiStyle.Trim();
+                copiedFields.Add("Gaya TTS");
+            }
+        }
+
         if (copiedFields.Count == 0)
         {
             ShowCharacterStatus(
@@ -1138,7 +1230,362 @@ public partial class SettingsWindow : Window
             StatusTone.Success);
     }
 
+    private void LoadCurrentAudioSettings()
+    {
+        AudioSettings settings = _audioSettingsRepo?.Load() ?? AudioSettings.CreateDefault();
+        ApplyAudioSettingsToInputs(settings);
+    }
+
+    private void ApplyAudioSettingsToInputs(AudioSettings settings)
+    {
+        bool previous = _isInitializing;
+        _isInitializing = true;
+        try
+        {
+            SoundEnabledCheckBox.IsChecked = settings.SoundEnabled;
+            VoiceClipsEnabledCheckBox.IsChecked = settings.VoiceClipsEnabled;
+            SfxEnabledCheckBox.IsChecked = settings.SfxEnabled;
+            AutoSpeakChatCheckBox.IsChecked = settings.AutoSpeakChat;
+            int pct = (int)Math.Round(Math.Clamp(settings.Volume, 0.0, 1.0) * 100.0);
+            VolumeSlider.Value = pct;
+            VolumePercentText.Text = $"{pct}%";
+
+            TtsProviderComboBox.SelectedValue = settings.TtsProvider;
+            if (TtsProviderComboBox.SelectedIndex < 0)
+            {
+                TtsProviderComboBox.SelectedIndex = 1;
+            }
+
+            TtsModelTextBox.Text = settings.TtsModel;
+            TtsLanguageTextBox.Text = settings.TtsLanguageCode;
+            TtsVoiceTextBox.Text = settings.TtsVoice;
+            TtsStyleTextBox.Text = settings.TtsStyle;
+            CustomTtsEndpointTextBox.Text = settings.CustomTtsEndpointUrl;
+        }
+        finally
+        {
+            _isInitializing = previous;
+        }
+
+        UpdateTtsProviderUi();
+    }
+
+    private TtsProviderKind GetSelectedTtsProvider() =>
+        TtsProviderComboBox.SelectedValue is TtsProviderKind kind && Enum.IsDefined(kind)
+            ? kind
+            : TtsProviderKind.Gemini;
+
+    private AudioSettings BuildAudioSettingsFromInputs()
+    {
+        AudioSettings defaults = AudioSettings.CreateDefault();
+        return new AudioSettings(
+            SoundEnabled: SoundEnabledCheckBox.IsChecked == true,
+            Volume: Math.Clamp(VolumeSlider.Value / 100.0, 0.0, 1.0),
+            SfxEnabled: SfxEnabledCheckBox.IsChecked == true,
+            VoiceClipsEnabled: VoiceClipsEnabledCheckBox.IsChecked == true,
+            AutoSpeakChat: AutoSpeakChatCheckBox.IsChecked == true,
+            TtsProvider: GetSelectedTtsProvider(),
+            TtsModel: string.IsNullOrWhiteSpace(TtsModelTextBox.Text)
+                ? defaults.TtsModel
+                : TtsModelTextBox.Text.Trim(),
+            TtsVoice: string.IsNullOrWhiteSpace(TtsVoiceTextBox.Text)
+                ? defaults.TtsVoice
+                : TtsVoiceTextBox.Text.Trim(),
+            TtsLanguageCode: string.IsNullOrWhiteSpace(TtsLanguageTextBox.Text)
+                ? defaults.TtsLanguageCode
+                : TtsLanguageTextBox.Text.Trim(),
+            TtsStyle: TtsStyleTextBox.Text.Trim(),
+            CustomTtsEndpointUrl: CustomTtsEndpointTextBox.Text.Trim(),
+            MaxTtsChars: defaults.MaxTtsChars);
+    }
+
+    private void UpdateTtsProviderUi()
+    {
+        TtsProviderKind provider = GetSelectedTtsProvider();
+        CustomTtsEndpointPanel.Visibility = provider == TtsProviderKind.CustomHttp
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void ShowAudioStatus(string message, StatusTone tone)
+    {
+        AudioStatusText.Text = message;
+        ApplyToneStyle(AudioStatusBorder, AudioStatusText, tone);
+        AudioStatusBorder.Visibility = Visibility.Visible;
+    }
+
+    private void SetAudioBusy(bool busy)
+    {
+        _isAudioActionBusy = busy;
+        TestTtsButton.IsEnabled = !busy;
+        CreateDesignedVoiceButton.IsEnabled = !busy;
+    }
+
+    private CancellationTokenSource BeginAudioRequest()
+    {
+        CancelAndDisposeAudioRequest();
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref _audioActionCts, cts);
+        return cts;
+    }
+
+    private void EndAudioRequest(CancellationTokenSource cts)
+    {
+        CancellationTokenSource? winner = Interlocked.CompareExchange(ref _audioActionCts, null, cts);
+        if (ReferenceEquals(winner, cts))
+        {
+            SafeDisposeCts(cts);
+        }
+    }
+
+    private void CancelAndDisposeAudioRequest()
+    {
+        CancellationTokenSource? cts = Interlocked.Exchange(ref _audioActionCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        SafeDisposeCts(cts);
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (VolumePercentText is null)
+        {
+            return;
+        }
+
+        int pct = (int)Math.Round(Math.Clamp(e.NewValue, 0.0, 100.0));
+        VolumePercentText.Text = $"{pct}%";
+    }
+
+    private void TtsProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing || _isClosed)
+        {
+            return;
+        }
+
+        UpdateTtsProviderUi();
+    }
+
+    private void OpenVoicesFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        string targetCharId = (CharacterComboBox.SelectedItem as CharacterOption)?.CharacterId ?? _activeCharacterId;
+        if (string.IsNullOrWhiteSpace(targetCharId) ||
+            string.Equals(targetCharId, CharacterPackValidator.StarterCharacterId, StringComparison.Ordinal))
+        {
+            ShowAudioStatus(
+                "Pilih paket karakter custom terlebih dahulu untuk membuka folder voices/.",
+                StatusTone.Warning);
+            return;
+        }
+
+        try
+        {
+            string voicesDir = Path.Combine(_charactersDirectory, targetCharId, "voices");
+            Directory.CreateDirectory(voicesDir);
+            Process.Start(new ProcessStartInfo(voicesDir) { UseShellExecute = true });
+            ShowAudioStatus($"Folder suara dibuka: {voicesDir}", StatusTone.Info);
+        }
+        catch (Exception)
+        {
+            ShowAudioStatus("Gagal membuka folder suara karakter.", StatusTone.Error);
+        }
+    }
+
+    private async void TestTtsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _isAudioActionBusy)
+        {
+            return;
+        }
+
+        if (_ttsClient is null)
+        {
+            ShowAudioStatus("Layanan TTS belum tersedia pada mode ini.", StatusTone.Warning);
+            return;
+        }
+
+        AudioSettings audio = BuildAudioSettingsFromInputs();
+        if (audio.TtsProvider == TtsProviderKind.Disabled)
+        {
+            ShowAudioStatus("Pilih provider TTS terlebih dahulu (Gemini TTS atau HTTP TTS Kustom).", StatusTone.Warning);
+            return;
+        }
+
+        AiSettings ai = BuildSettingsFromInputs();
+        string sampleText = audio.TtsLanguageCode.StartsWith("ja", StringComparison.OrdinalIgnoreCase)
+            ? "おかえりなさい。今日も一緒に少しずつ頑張りましょう。"
+            : "Halo, aku siap menemani belajarmu hari ini.";
+
+        CancellationTokenSource cts = BeginAudioRequest();
+        SetAudioBusy(true);
+        ShowAudioStatus("Menghasilkan contoh suara TTS...", StatusTone.Info);
+
+        try
+        {
+            AiResult<string> result = await _ttsClient.SynthesizeToCacheFileAsync(
+                audio,
+                ai,
+                sampleText,
+                TtsClientService.GetDefaultAudioCacheDirectory(),
+                cts.Token);
+
+            if (_isClosed)
+            {
+                return;
+            }
+
+            if (result.IsSuccess && !string.IsNullOrWhiteSpace(result.Value))
+            {
+                _onPlayAudioFile?.Invoke(result.Value);
+                ShowAudioStatus("Tes suara TTS berhasil diputar.", StatusTone.Success);
+            }
+            else
+            {
+                ShowAudioStatus(result.ErrorMessage ?? "Gagal menghasilkan contoh suara TTS.", StatusTone.Error);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
+            {
+                ShowAudioStatus($"Kendala saat tes TTS: {ex.Message}", StatusTone.Error);
+            }
+        }
+        finally
+        {
+            EndAudioRequest(cts);
+            if (!_isClosed)
+            {
+                SetAudioBusy(false);
+            }
+        }
+    }
+
+    private async void CreateDesignedVoiceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _isAudioActionBusy)
+        {
+            return;
+        }
+
+        if (_ttsClient is null)
+        {
+            ShowAudioStatus("Layanan Gemini Voice Design belum tersedia.", StatusTone.Warning);
+            return;
+        }
+
+        string prompt = VoiceDesignPromptTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            ShowAudioStatus("Isi deskripsi karakter suara terlebih dahulu.", StatusTone.Warning);
+            return;
+        }
+
+        AiSettings ai = BuildSettingsFromInputs();
+        AudioSettings audio = BuildAudioSettingsFromInputs();
+        string baseUrl = ai.Provider == AiProviderKind.Gemini
+            ? ai.EndpointUrl
+            : TtsClientService.DefaultGeminiBaseUrl;
+        string gender = (VoiceDesignGenderComboBox.SelectedValue as string) ?? "female";
+        string displayName = string.IsNullOrWhiteSpace(ai.CharacterDisplayName)
+            ? "Cozy Companion Voice"
+            : $"{ai.CharacterDisplayName} Voice";
+
+        CancellationTokenSource cts = BeginAudioRequest();
+        SetAudioBusy(true);
+        ShowAudioStatus("Membuat suara custom di Gemini Voice Design...", StatusTone.Info);
+
+        try
+        {
+            AiResult<DesignedVoiceResult> result = await _ttsClient.CreateDesignedVoiceAsync(
+                baseUrl,
+                audio.TtsModel,
+                displayName,
+                gender,
+                audio.TtsLanguageCode,
+                prompt,
+                cts.Token);
+
+            if (_isClosed)
+            {
+                return;
+            }
+
+            if (!result.IsSuccess || result.Value is null)
+            {
+                ShowAudioStatus(result.ErrorMessage ?? "Gagal membuat suara di Gemini Voice Design.", StatusTone.Error);
+                return;
+            }
+
+            TtsVoiceTextBox.Text = result.Value.VoiceId;
+            TtsProviderComboBox.SelectedValue = TtsProviderKind.Gemini;
+            UpdateTtsProviderUi();
+
+            if (result.Value.SampleWavBytes is { Length: > 0 })
+            {
+                try
+                {
+                    string cacheDir = TtsClientService.GetDefaultAudioCacheDirectory();
+                    Directory.CreateDirectory(cacheDir);
+                    string previewPath = Path.Combine(cacheDir, $"voice_preview_{result.Value.VoiceId}.wav");
+                    File.WriteAllBytes(previewPath, result.Value.SampleWavBytes);
+                    _onPlayAudioFile?.Invoke(previewPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Trace.TraceWarning($"Failed to save/play voice design preview: {ex.Message}");
+                }
+            }
+
+            ShowAudioStatus(
+                $"Suara custom dibuat! Voice ID: {result.Value.VoiceId}. Tekan \"Simpan Pengaturan\" untuk menyimpannya.",
+                StatusTone.Success);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosed)
+            {
+                ShowAudioStatus($"Kendala saat membuat suara: {ex.Message}", StatusTone.Error);
+            }
+        }
+        finally
+        {
+            EndAudioRequest(cts);
+            if (!_isClosed)
+            {
+                SetAudioBusy(false);
+            }
+        }
+    }
+
     private sealed record ProviderOption(AiProviderKind Value, string Label);
+
+    private sealed record TtsProviderOption(TtsProviderKind Value, string Label);
+
+    private sealed record VoiceGenderOption(string Value, string Label);
 
     private sealed record CharacterOption(
         string CharacterId,

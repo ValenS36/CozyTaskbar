@@ -39,7 +39,8 @@ public sealed record CharacterPackManifest(
     bool FacingDefaultRight,
     CharacterPersonaDef Persona,
     CharacterProceduralMotionDef ProceduralMotion,
-    IReadOnlyDictionary<string, CharacterAnimationDef> Animations);
+    IReadOnlyDictionary<string, CharacterAnimationDef> Animations,
+    CharacterVoiceDef? Voice = null);
 
 /// <summary>
 /// Validated character pack metadata with resolved absolute animation file paths and fallback warnings.
@@ -48,7 +49,8 @@ public sealed record LoadedCharacterPackInfo(
     string DirectoryPath,
     CharacterPackManifest Manifest,
     IReadOnlyDictionary<string, string> ResolvedAnimationFiles,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ResolvedVoiceFiles = null);
 
 /// <summary>
 /// Result of scanning a character packs root directory.

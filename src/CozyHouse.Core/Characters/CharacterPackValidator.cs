@@ -18,9 +18,12 @@ public static partial class CharacterPackValidator
 
     private const int SupportedSchemaVersion = 1;
     private const int MaxManifestBytes = 256 * 1024;
+    private const long MaxAudioClipBytes = 5L * 1024 * 1024;
+    private const int MinAudioClipBytes = 12;
     private const int PngHeaderLength = 24;
     private const int PngIhdrChunkLength = 13;
     private const string ManifestFileName = "character.json";
+    private const string VoicesDirectoryName = "voices";
     private const string IdleAnimationKey = "idle";
     private const string DefaultArtStyle = "pixel_art";
     private const string DefaultRigMode = "sprite_sheet";
@@ -351,6 +354,18 @@ public static partial class CharacterPackValidator
             SystemPrompt: dto.Persona?.SystemPrompt ?? string.Empty,
             Greeting: dto.Persona?.Greeting ?? string.Empty);
 
+        if (!TryBuildVoiceConfig(
+                packRoot,
+                packRootWithSeparator,
+                dto.Voice,
+                warnings,
+                out CharacterVoiceDef voiceConfig,
+                out IReadOnlyDictionary<string, IReadOnlyList<string>> resolvedVoiceFiles,
+                out string? voiceError))
+        {
+            return (false, null, voiceError);
+        }
+
         var manifest = new CharacterPackManifest(
             SchemaVersion: schemaVersion,
             Id: dto.Id,
@@ -364,13 +379,15 @@ public static partial class CharacterPackValidator
             FacingDefaultRight: facingDefaultRight,
             Persona: persona,
             ProceduralMotion: proceduralMotion,
-            Animations: resolvedAnimations);
+            Animations: resolvedAnimations,
+            Voice: voiceConfig);
 
         var packInfo = new LoadedCharacterPackInfo(
             DirectoryPath: packRoot,
             Manifest: manifest,
             ResolvedAnimationFiles: resolvedFiles,
-            Warnings: warnings);
+            Warnings: warnings,
+            ResolvedVoiceFiles: resolvedVoiceFiles);
 
         return (true, packInfo, null);
     }
@@ -659,6 +676,296 @@ public static partial class CharacterPackValidator
         return false;
     }
 
+    public static bool TryValidateAudioClipFile(string filePath, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            errorMessage = "Jalur file audio kosong.";
+            return false;
+        }
+
+        string ext = Path.GetExtension(filePath);
+        bool isWav = string.Equals(ext, ".wav", StringComparison.OrdinalIgnoreCase);
+        bool isMp3 = string.Equals(ext, ".mp3", StringComparison.OrdinalIgnoreCase);
+        if (!isWav && !isMp3)
+        {
+            errorMessage = $"Format audio '{ext}' belum didukung (gunakan .wav atau .mp3).";
+            return false;
+        }
+
+        try
+        {
+            var info = new FileInfo(filePath);
+            if (!info.Exists)
+            {
+                errorMessage = "File audio tidak ditemukan.";
+                return false;
+            }
+
+            if (info.Length < MinAudioClipBytes || info.Length > MaxAudioClipBytes)
+            {
+                errorMessage = $"Ukuran file audio ({info.Length} byte) di luar batas aman (12 byte..5 MB).";
+                return false;
+            }
+
+            Span<byte> header = stackalloc byte[MinAudioClipBytes];
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            int readTotal = 0;
+            while (readTotal < MinAudioClipBytes)
+            {
+                int read = stream.Read(header[readTotal..]);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                readTotal += read;
+            }
+
+            if (readTotal < MinAudioClipBytes)
+            {
+                errorMessage = "Header file audio terlalu pendek.";
+                return false;
+            }
+
+            if (isWav)
+            {
+                bool validWav =
+                    header[0] == (byte)'R' && header[1] == (byte)'I' &&
+                    header[2] == (byte)'F' && header[3] == (byte)'F' &&
+                    header[8] == (byte)'W' && header[9] == (byte)'A' &&
+                    header[10] == (byte)'V' && header[11] == (byte)'E';
+                if (!validWav)
+                {
+                    errorMessage = "File .wav tidak memiliki header RIFF/WAVE yang valid.";
+                    return false;
+                }
+
+                return true;
+            }
+
+            bool hasId3 = header[0] == (byte)'I' && header[1] == (byte)'D' && header[2] == (byte)'3';
+            bool hasMpegSync = header[0] == 0xFF && (header[1] & 0xE0) == 0xE0;
+            if (!hasId3 && !hasMpegSync)
+            {
+                errorMessage = "File .mp3 tidak memiliki header ID3 atau sinkronisasi MPEG yang valid.";
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            errorMessage = $"File audio tidak dapat dibaca: {ex.Message}";
+            return false;
+        }
+    }
+
+    private static bool TryBuildVoiceConfig(
+        string packRoot,
+        string packRootWithSeparator,
+        CharacterVoiceDto? dto,
+        List<string> warnings,
+        out CharacterVoiceDef voiceConfig,
+        out IReadOnlyDictionary<string, IReadOnlyList<string>> resolvedVoiceFiles,
+        out string? errorMessage)
+    {
+        errorMessage = null;
+        string languageCode = (dto?.LanguageCode ?? string.Empty).Trim();
+        string geminiVoice = (dto?.GeminiVoice ?? string.Empty).Trim();
+        string geminiStyle = (dto?.GeminiStyle ?? string.Empty).Trim();
+
+        var manifestClips = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        var resolvedByCue = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var seenByCue = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        void AddResolvedFile(string cueKey, string fullPath)
+        {
+            if (!resolvedByCue.TryGetValue(cueKey, out List<string>? list))
+            {
+                list = [];
+                resolvedByCue[cueKey] = list;
+                seenByCue[cueKey] = new HashSet<string>(PathComparison == StringComparison.OrdinalIgnoreCase
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal);
+            }
+
+            if (seenByCue[cueKey].Add(fullPath))
+            {
+                list.Add(fullPath);
+            }
+        }
+
+        if (dto?.Clips is not null)
+        {
+            foreach ((string rawCueKey, JsonElement element) in dto.Clips)
+            {
+                string cueKey = rawCueKey?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (string.IsNullOrEmpty(cueKey))
+                {
+                    continue;
+                }
+
+                List<string> relativeEntries = [];
+                if (element.ValueKind == JsonValueKind.String)
+                {
+                    string? single = element.GetString()?.Trim();
+                    if (!string.IsNullOrEmpty(single))
+                    {
+                        relativeEntries.Add(single);
+                    }
+                }
+                else if (element.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement item in element.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            string? entry = item.GetString()?.Trim();
+                            if (!string.IsNullOrEmpty(entry))
+                            {
+                                relativeEntries.Add(entry);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    warnings.Add($"Entri voice.clips '{cueKey}' bukan string atau array string; dilewati.");
+                    continue;
+                }
+
+                if (relativeEntries.Count == 0)
+                {
+                    continue;
+                }
+
+                manifestClips[cueKey] = relativeEntries.AsReadOnly();
+
+                foreach (string relativeFile in relativeEntries)
+                {
+                    if (!TryResolveSafePackFile(
+                            packRoot,
+                            packRootWithSeparator,
+                            relativeFile,
+                            out string resolvedPath,
+                            out string? pathError))
+                    {
+                        voiceConfig = CharacterVoiceDef.Empty;
+                        resolvedVoiceFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+                        errorMessage = $"Jalur file suara '{cueKey}' tidak aman: {pathError}";
+                        return false;
+                    }
+
+                    if (!File.Exists(resolvedPath))
+                    {
+                        warnings.Add($"File suara '{relativeFile}' untuk '{cueKey}' tidak ditemukan; dilewati.");
+                        continue;
+                    }
+
+                    if (!TryValidateAudioClipFile(resolvedPath, out string? audioError))
+                    {
+                        warnings.Add($"File suara '{relativeFile}' untuk '{cueKey}' tidak valid ({audioError}); dilewati.");
+                        continue;
+                    }
+
+                    AddResolvedFile(cueKey, resolvedPath);
+                }
+            }
+        }
+
+        // Auto-discover valid .wav/.mp3 files in <packRoot>/voices/ matching known cue keys.
+        string voicesDir = Path.Combine(packRoot, VoicesDirectoryName);
+        if (Directory.Exists(voicesDir))
+        {
+            bool isSafeVoicesDir = false;
+            try
+            {
+                FileAttributes dirAttrs = File.GetAttributes(voicesDir);
+                isSafeVoicesDir = (dirAttrs & FileAttributes.ReparsePoint) == 0;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                isSafeVoicesDir = false;
+            }
+
+            if (isSafeVoicesDir)
+            {
+                try
+                {
+                    string[] discoveredFiles = Directory.GetFiles(voicesDir);
+                    Array.Sort(discoveredFiles, StringComparer.OrdinalIgnoreCase);
+                    foreach (string filePath in discoveredFiles)
+                    {
+                        string ext = Path.GetExtension(filePath);
+                        if (!string.Equals(ext, ".wav", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(ext, ".mp3", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        string stem = Path.GetFileNameWithoutExtension(filePath);
+                        if (!VoiceCueKeys.TryParseCueKey(stem, out VoiceCueKind cueKind))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            FileAttributes fileAttrs = File.GetAttributes(filePath);
+                            if ((fileAttrs & FileAttributes.ReparsePoint) != 0)
+                            {
+                                continue;
+                            }
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            continue;
+                        }
+
+                        string fullPath = Path.GetFullPath(filePath);
+                        if (!fullPath.StartsWith(packRootWithSeparator, PathComparison))
+                        {
+                            continue;
+                        }
+
+                        if (!TryValidateAudioClipFile(fullPath, out string? audioError))
+                        {
+                            warnings.Add($"File suara '{Path.GetFileName(fullPath)}' di folder voices/ tidak valid ({audioError}); dilewati.");
+                            continue;
+                        }
+
+                        AddResolvedFile(VoiceCueKeys.ToKey(cueKind), fullPath);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    warnings.Add($"Folder voices/ tidak dapat dipindai: {ex.Message}");
+                }
+            }
+            else
+            {
+                warnings.Add("Folder voices/ tidak dipindai karena berupa symlink atau tidak dapat diakses.");
+            }
+        }
+
+        var frozenResolved = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string cueKey, List<string> files) in resolvedByCue)
+        {
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+            frozenResolved[cueKey] = files.AsReadOnly();
+        }
+
+        voiceConfig = new CharacterVoiceDef(
+            LanguageCode: languageCode,
+            GeminiVoice: geminiVoice,
+            GeminiStyle: geminiStyle,
+            Clips: manifestClips);
+        resolvedVoiceFiles = frozenResolved;
+        return true;
+    }
+
     private sealed class CharacterManifestDto
     {
         [JsonPropertyName("schema_version")]
@@ -699,6 +1006,24 @@ public static partial class CharacterPackValidator
 
         [JsonPropertyName("animations")]
         public Dictionary<string, CharacterAnimationDto?>? Animations { get; set; }
+
+        [JsonPropertyName("voice")]
+        public CharacterVoiceDto? Voice { get; set; }
+    }
+
+    private sealed class CharacterVoiceDto
+    {
+        [JsonPropertyName("language_code")]
+        public string? LanguageCode { get; set; }
+
+        [JsonPropertyName("gemini_voice")]
+        public string? GeminiVoice { get; set; }
+
+        [JsonPropertyName("gemini_style")]
+        public string? GeminiStyle { get; set; }
+
+        [JsonPropertyName("clips")]
+        public Dictionary<string, JsonElement>? Clips { get; set; }
     }
 
     private sealed class CharacterPersonaDto

@@ -132,6 +132,18 @@
                                                 <TextBlock Text="{Binding TimeLabel}"
                                                            FontSize="10"
                                                            Foreground="{StaticResource CozyMutedTextBrush}" />
+                                                <Button Content="🔊"
+                                                        Visibility="{Binding SpeakButtonVisibility}"
+                                                        Tag="{Binding Content}"
+                                                        ToolTip="Bacakan balasan ini dengan suara TTS"
+                                                        Background="Transparent"
+                                                        BorderThickness="0"
+                                                        Foreground="{StaticResource CozyAccentBrush}"
+                                                        FontSize="10"
+                                                        Padding="4,0"
+                                                        Margin="4,-1,0,0"
+                                                        Cursor="Hand"
+                                                        Click="SpeakBubbleButton_Click" />
                                             </StackPanel>
                                             <TextBlock Text="{Binding Content}"
                                                        FontSize="12.5"

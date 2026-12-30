@@ -1,0 +1,397 @@
+using System.Buffers.Binary;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using CozyHouse.Core.Ai;
+using CozyHouse.Core.Characters;
+using CozyHouse.Core.Domain;
+using CozyHouse.Core.Persistence;
+using Xunit;
+
+namespace CozyHouse.Core.Tests.Audio;
+
+public sealed class AudioAndTtsTests : IDisposable
+{
+    private readonly string _tempRoot;
+
+    public AudioAndTtsTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"CozyHouse_AudioTests_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempRoot))
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    [Fact]
+    public void AudioSettingsRepository_RoundTripsAndClampsValues()
+    {
+        string dbPath = Path.Combine(_tempRoot, "audio_settings.db");
+        var db = new HouseDatabase(dbPath);
+        db.Initialize();
+        var repo = new AudioSettingsRepository(db);
+
+        AudioSettings defaults = repo.Load();
+        Assert.True(defaults.SoundEnabled);
+        Assert.Equal(AudioSettings.DefaultGeminiTtsModel, defaults.TtsModel);
+        Assert.Equal("ja-JP", defaults.TtsLanguageCode);
+
+        var custom = new AudioSettings(
+            SoundEnabled: false,
+            Volume: 1.75,
+            SfxEnabled: false,
+            VoiceClipsEnabled: true,
+            AutoSpeakChat: true,
+            TtsProvider: TtsProviderKind.CustomHttp,
+            TtsModel: "my-local-tts",
+            TtsVoice: "voice_abc123",
+            TtsLanguageCode: "ja-JP",
+            TtsStyle: "gentle whisper",
+            CustomTtsEndpointUrl: "http://127.0.0.1:50021/synthesize",
+            MaxTtsChars: 999);
+
+        repo.Save(custom);
+        AudioSettings loaded = repo.Load();
+
+        Assert.False(loaded.SoundEnabled);
+        Assert.Equal(1.0, loaded.Volume);
+        Assert.False(loaded.SfxEnabled);
+        Assert.True(loaded.VoiceClipsEnabled);
+        Assert.True(loaded.AutoSpeakChat);
+        Assert.Equal(TtsProviderKind.CustomHttp, loaded.TtsProvider);
+        Assert.Equal("my-local-tts", loaded.TtsModel);
+        Assert.Equal("voice_abc123", loaded.TtsVoice);
+        Assert.Equal("ja-JP", loaded.TtsLanguageCode);
+        Assert.Equal("gentle whisper", loaded.TtsStyle);
+        Assert.Equal("http://127.0.0.1:50021/synthesize", loaded.CustomTtsEndpointUrl);
+        Assert.Equal(AudioSettings.MaxMaxTtsChars, loaded.MaxTtsChars);
+
+        Assert.Throws<ArgumentException>(() =>
+            repo.Save(custom with { CustomTtsEndpointUrl = "http://example.com/tts" }));
+    }
+
+    [Fact]
+    public void CharacterPackValidator_LoadsManifestVoiceClipsAndAutoDiscoversVoicesDirectory()
+    {
+        string packDir = Path.Combine(_tempRoot, "voice-pack");
+        string voicesDir = Path.Combine(packDir, "voices");
+        Directory.CreateDirectory(voicesDir);
+
+        WriteMinimalPng(Path.Combine(packDir, "idle.png"), 32, 32);
+        WriteMinimalWav(Path.Combine(voicesDir, "greet_morning.wav"));
+        WriteMinimalWav(Path.Combine(voicesDir, "headpat_1.wav"));
+        WriteMinimalMp3(Path.Combine(voicesDir, "headpat_2.mp3"));
+        File.WriteAllBytes(Path.Combine(voicesDir, "cook.wav"), [1, 2, 3, 4]); // invalid short wav -> warning only
+
+        var manifest = new
+        {
+            schema_version = 1,
+            id = "voice-pack",
+            display_name = "Voice Pack Test",
+            frame_width = 32,
+            frame_height = 32,
+            anchor_y = 0.96,
+            facing_default = "right",
+            voice = new
+            {
+                language_code = "ja-JP",
+                gemini_voice = "voice_custom_01",
+                gemini_style = "warm Japanese tone",
+                clips = new
+                {
+                    greet_morning = "voices/greet_morning.wav",
+                    task_reward = "voices/missing_clip.wav"
+                }
+            },
+            animations = new
+            {
+                idle = new { file = "idle.png", frames = 1, fps = 4, loop = true }
+            }
+        };
+        File.WriteAllText(Path.Combine(packDir, "character.json"), JsonSerializer.Serialize(manifest));
+
+        (bool ok, LoadedCharacterPackInfo? pack, string? error) = CharacterPackValidator.ValidatePackDirectory(packDir);
+
+        Assert.True(ok, error);
+        Assert.NotNull(pack);
+        Assert.NotNull(pack.Manifest.Voice);
+        Assert.Equal("ja-JP", pack.Manifest.Voice.LanguageCode);
+        Assert.Equal("voice_custom_01", pack.Manifest.Voice.GeminiVoice);
+        Assert.Equal("warm Japanese tone", pack.Manifest.Voice.GeminiStyle);
+
+        Assert.NotNull(pack.ResolvedVoiceFiles);
+        Assert.Single(pack.ResolvedVoiceFiles["greet_morning"]);
+        Assert.Equal(2, pack.ResolvedVoiceFiles["headpat"].Count);
+        Assert.False(pack.ResolvedVoiceFiles.ContainsKey("cook"));
+        Assert.Contains(pack.Warnings, w => w.Contains("missing_clip.wav", StringComparison.Ordinal));
+        Assert.Contains(pack.Warnings, w => w.Contains("cook.wav", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CharacterPackValidator_RejectsVoiceClipPathTraversal()
+    {
+        string packDir = Path.Combine(_tempRoot, "bad-voice-pack");
+        Directory.CreateDirectory(packDir);
+        WriteMinimalPng(Path.Combine(packDir, "idle.png"), 32, 32);
+
+        var manifest = new
+        {
+            schema_version = 1,
+            id = "bad-voice-pack",
+            frame_width = 32,
+            frame_height = 32,
+            voice = new
+            {
+                clips = new
+                {
+                    headpat = "../outside.wav"
+                }
+            },
+            animations = new
+            {
+                idle = new { file = "idle.png", frames = 1, fps = 4, loop = true }
+            }
+        };
+        File.WriteAllText(Path.Combine(packDir, "character.json"), JsonSerializer.Serialize(manifest));
+
+        (bool ok, LoadedCharacterPackInfo? pack, string? error) = CharacterPackValidator.ValidatePackDirectory(packDir);
+
+        Assert.False(ok);
+        Assert.Null(pack);
+        Assert.False(string.IsNullOrWhiteSpace(error));
+    }
+
+    [Fact]
+    public void TtsClientService_UrlNormalizationAndTextSanitization_WorkSafely()
+    {
+        Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            TtsClientService.BuildGeminiInteractionsUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-4:generateContent"));
+        Assert.Equal(
+            "https://generativelanguage.googleapis.com/v1beta/voices",
+            TtsClientService.BuildGeminiVoicesUrl("https://generativelanguage.googleapis.com"));
+        Assert.Throws<ArgumentException>(() =>
+            TtsClientService.BuildGeminiInteractionsUrl("https://generativelanguage.googleapis.com?key=secret"));
+        Assert.Throws<ArgumentException>(() =>
+            TtsClientService.BuildGeminiVoicesUrl("http://example.com"));
+
+        string cleaned = TtsClientService.PrepareTextForSpeech(
+            "## Halo **Mei**! Cek https://example.com/a/b ya. `kode` tetap rapi.",
+            80);
+        Assert.DoesNotContain("https://", cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain("**", cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", cleaned, StringComparison.Ordinal);
+        Assert.DoesNotContain("##", cleaned, StringComparison.Ordinal);
+        Assert.True(cleaned.Length <= 80);
+    }
+
+    [Fact]
+    public void TtsClientService_EnsureWavContainer_WrapsRawPcm16AndPreservesWav()
+    {
+        byte[] rawPcm = new byte[100];
+        byte[] wrapped = TtsClientService.EnsureWavContainer(rawPcm, "audio/l16", 24000);
+        Assert.Equal(144, wrapped.Length);
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(wrapped, 0, 4));
+        Assert.Equal("WAVE", Encoding.ASCII.GetString(wrapped, 8, 4));
+
+        byte[] existingWav = CreateMinimalWavBytes();
+        byte[] preserved = TtsClientService.EnsureWavContainer(existingWav, "audio/wav", 24000);
+        Assert.Same(existingWav, preserved);
+    }
+
+    [Fact]
+    public async Task TtsClientService_GeminiSynthesizeCachesOnDiskAndRedactsErrors()
+    {
+        const string fakeSecret = "AIzaTestSecretKey12345";
+        int callCount = 0;
+        byte[] wavBytes = CreateMinimalWavBytes();
+        string b64Wav = Convert.ToBase64String(wavBytes);
+
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            callCount++;
+            Assert.Equal("https://generativelanguage.googleapis.com/v1beta/interactions", req.RequestUri!.AbsoluteUri);
+            Assert.Equal(fakeSecret, req.Headers.GetValues("x-goog-api-key").Single());
+
+            if (callCount == 1)
+            {
+                string json = JsonSerializer.Serialize(new
+                {
+                    steps = new[]
+                    {
+                        new
+                        {
+                            type = "model_output",
+                            content = new[]
+                            {
+                                new { type = "audio", mime_type = "audio/wav", data = b64Wav }
+                            }
+                        }
+                    }
+                });
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent($"Invalid key {fakeSecret}", Encoding.UTF8, "text/plain")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var service = new TtsClientService(http, new InMemorySecretStore(fakeSecret));
+        string cacheDir = Path.Combine(_tempRoot, "tts_cache");
+        AudioSettings audio = AudioSettings.CreateDefault();
+        AiSettings ai = AiSettings.CreateDefault() with
+        {
+            Provider = AiProviderKind.Gemini,
+            EndpointUrl = "https://generativelanguage.googleapis.com"
+        };
+
+        AiResult<string> first = await service.SynthesizeToCacheFileAsync(audio, ai, "おかえりなさい。", cacheDir);
+        Assert.True(first.IsSuccess, first.ErrorMessage);
+        Assert.NotNull(first.Value);
+        Assert.True(File.Exists(first.Value));
+        Assert.Equal(1, callCount);
+
+        // Second call with identical text and settings must hit disk cache without making an HTTP call.
+        AiResult<string> second = await service.SynthesizeToCacheFileAsync(audio, ai, "おかえりなさい。", cacheDir);
+        Assert.True(second.IsSuccess);
+        Assert.Equal(first.Value, second.Value);
+        Assert.Equal(1, callCount);
+
+        // Uncached text returning HTTP 401 must redact API key.
+        AiResult<string> errorResult = await service.SynthesizeToCacheFileAsync(audio, ai, "こんにちは。", cacheDir);
+        Assert.False(errorResult.IsSuccess);
+        Assert.DoesNotContain(fakeSecret, errorResult.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", errorResult.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TtsClientService_CreateDesignedVoiceAsync_SendsPromptedPayloadAndReturnsPreview()
+    {
+        string? capturedBody = null;
+        byte[] sampleWav = CreateMinimalWavBytes();
+
+        var handler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            Assert.Equal("https://generativelanguage.googleapis.com/v1beta/voices", req.RequestUri!.AbsoluteUri);
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+
+            string json = JsonSerializer.Serialize(new
+            {
+                id = "voice_ja_test_01",
+                display_name = "Mei Custom",
+                sample_audio = new
+                {
+                    mime_type = "audio/wav",
+                    data = Convert.ToBase64String(sampleWav)
+                }
+            });
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        var service = new TtsClientService(http, new InMemorySecretStore("AIzaVoiceDesignKey"));
+
+        AiResult<DesignedVoiceResult> result = await service.CreateDesignedVoiceAsync(
+            "https://generativelanguage.googleapis.com",
+            "gemini-3.8-flash-lite-tts",
+            "Mei Custom",
+            "female",
+            "ja-JP",
+            "Calm, warm, soothing young Japanese female voice.");
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.NotNull(result.Value);
+        Assert.Equal("voice_ja_test_01", result.Value.VoiceId);
+        Assert.NotNull(result.Value.SampleWavBytes);
+        Assert.Equal(sampleWav.Length, result.Value.SampleWavBytes.Length);
+        Assert.NotNull(capturedBody);
+        Assert.Contains("\"type\":\"prompted\"", capturedBody, StringComparison.Ordinal);
+        Assert.Contains("\"language_code\":\"ja-JP\"", capturedBody, StringComparison.Ordinal);
+        Assert.Contains("\"store\":true", capturedBody, StringComparison.Ordinal);
+    }
+
+    private sealed class InMemorySecretStore(string? value) : ISecretStore
+    {
+        public bool HasSecret => !string.IsNullOrEmpty(value);
+        public string? Load() => value;
+        public void Save(string secret) => value = secret;
+        public void Delete() => value = null;
+    }
+
+    private sealed class StubHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            handler(request, cancellationToken);
+    }
+
+    private static void WriteMinimalPng(string path, int width, int height)
+    {
+        byte[] header = new byte[24];
+        byte[] sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        sig.CopyTo(header, 0);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(8, 4), 13);
+        header[12] = (byte)'I';
+        header[13] = (byte)'H';
+        header[14] = (byte)'D';
+        header[15] = (byte)'R';
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(16, 4), (uint)width);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(20, 4), (uint)height);
+        File.WriteAllBytes(path, header);
+    }
+
+    private static byte[] CreateMinimalWavBytes()
+    {
+        var bytes = new byte[64];
+        "RIFF"u8.CopyTo(bytes.AsSpan(0, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4, 4), bytes.Length - 8);
+        "WAVE"u8.CopyTo(bytes.AsSpan(8, 4));
+        "fmt "u8.CopyTo(bytes.AsSpan(12, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16, 4), 16);
+        BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(20, 2), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(22, 2), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(24, 4), 24000);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(28, 4), 48000);
+        BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(32, 2), 2);
+        BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(34, 2), 16);
+        "data"u8.CopyTo(bytes.AsSpan(36, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(40, 4), 20);
+        return bytes;
+    }
+
+    private static void WriteMinimalWav(string path) => File.WriteAllBytes(path, CreateMinimalWavBytes());
+
+    private static void WriteMinimalMp3(string path)
+    {
+        byte[] bytes = new byte[24];
+        bytes[0] = (byte)'I';
+        bytes[1] = (byte)'D';
+        bytes[2] = (byte)'3';
+        File.WriteAllBytes(path, bytes);
+    }
+}

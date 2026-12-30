@@ -55,6 +55,7 @@ public partial class AiChatWindow : Window
     private readonly string _activeCharacterId;
     private readonly Func<AiHouseContext> _contextProvider;
     private readonly Func<bool>? _isApiKeyConfigured;
+    private readonly Func<string, CancellationToken, Task<AiResult<bool>>>? _speakTextAsync;
     private readonly ObservableCollection<ChatBubbleViewModel> _messages = [];
 
     private CancellationTokenSource? _activeRequestCts;
@@ -71,7 +72,8 @@ public partial class AiChatWindow : Window
         IClock clock,
         string activeCharacterId,
         Func<AiHouseContext> contextProvider,
-        Func<bool>? isApiKeyConfigured = null)
+        Func<bool>? isApiKeyConfigured = null,
+        Func<string, CancellationToken, Task<AiResult<bool>>>? speakTextAsync = null)
     {
         ArgumentNullException.ThrowIfNull(aiClient);
         ArgumentNullException.ThrowIfNull(settingsRepo);
@@ -89,6 +91,7 @@ public partial class AiChatWindow : Window
         _activeCharacterId = activeCharacterId.Trim();
         _contextProvider = contextProvider;
         _isApiKeyConfigured = isApiKeyConfigured;
+        _speakTextAsync = speakTextAsync;
 
         InitializeComponent();
 
@@ -101,6 +104,7 @@ public partial class AiChatWindow : Window
     }
 
     public event EventHandler<string>? CharacterReplied;
+    public event EventHandler<string>? CharacterRepliedFullText;
 
     public void RefreshHeaderState()
     {
@@ -145,6 +149,7 @@ public partial class AiChatWindow : Window
 
         base.OnClosed(e);
         CharacterReplied = null;
+        CharacterRepliedFullText = null;
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -232,7 +237,10 @@ public partial class AiChatWindow : Window
             BubbleCornerRadius: isUser ? UserBubbleRadius : CharacterBubbleRadius,
             BubbleBackground: isUser ? UserBubbleBrush : CharacterBubbleBrush,
             BubbleBorder: isUser ? UserBorderBrush : CharacterBorderBrush,
-            SenderBrush: isUser ? AccentGoldBrush : SuccessSageBrush);
+            SenderBrush: isUser ? AccentGoldBrush : SuccessSageBrush,
+            SpeakButtonVisibility: !isUser && _speakTextAsync is not null
+                ? Visibility.Visible
+                : Visibility.Collapsed);
     }
 
     private void UpdateEmptyStateVisibility()
@@ -460,6 +468,8 @@ public partial class AiChatWindow : Window
                 {
                     CharacterReplied?.Invoke(this, bubbleSummary);
                 }
+
+                CharacterRepliedFullText?.Invoke(this, replyText);
             }
             else
             {
@@ -661,6 +671,35 @@ public partial class AiChatWindow : Window
         return brush;
     }
 
+    private async void SpeakBubbleButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _speakTextAsync is null)
+        {
+            return;
+        }
+
+        if (sender is not System.Windows.Controls.Button { Tag: string text } || string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        try
+        {
+            AiResult<bool> result = await _speakTextAsync(text, CancellationToken.None);
+            if (!_isClosed && !result.IsSuccess && !string.IsNullOrWhiteSpace(result.ErrorMessage))
+            {
+                ShowBanner(result.ErrorMessage, BannerTone.Warning);
+            }
+        }
+        catch (Exception)
+        {
+            if (!_isClosed)
+            {
+                ShowBanner("Tidak dapat membacakan balasan saat ini.", BannerTone.Warning);
+            }
+        }
+    }
+
     private void ClearChatButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosed || _isBusy)
@@ -761,5 +800,6 @@ public partial class AiChatWindow : Window
         CornerRadius BubbleCornerRadius,
         SolidColorBrush BubbleBackground,
         SolidColorBrush BubbleBorder,
-        SolidColorBrush SenderBrush);
+        SolidColorBrush SenderBrush,
+        Visibility SpeakButtonVisibility);
 }
