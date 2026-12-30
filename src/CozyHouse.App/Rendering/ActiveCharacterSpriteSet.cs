@@ -16,9 +16,9 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
     public const long MaxSheetPixels = 16_777_216L;
 
     private const int NativeFrameHeightThreshold = 32;
-    private const float ScaledTargetHeight = 48f;
+    private const float ScaledTargetHeight = 72f;
     private const float DefaultFps = 6f;
-    private const int ShadowHalfWidth = 7;
+    private const int ShadowHalfWidth = 9;
     private const int ShadowHeight = 2;
     private const string IdleKey = "idle";
 

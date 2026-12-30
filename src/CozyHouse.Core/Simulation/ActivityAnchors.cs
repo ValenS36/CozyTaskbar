@@ -22,15 +22,15 @@ public static class ActivityAnchors
         (room, state) switch
         {
             (RoomId.Kitchen, CharacterFsmState.Cook) =>
-                new ActivityPoseAnchor(93f, 0f, FacingRight: false, ShowFloorShadow: true, SuppressTilt: false),
+                new ActivityPoseAnchor(98f, 0f, FacingRight: false, ShowFloorShadow: true, SuppressTilt: false),
             (RoomId.Kitchen, CharacterFsmState.Eat) =>
-                new ActivityPoseAnchor(188f, 0f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
+                new ActivityPoseAnchor(186f, 0f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
             (RoomId.Bedroom, CharacterFsmState.Study) =>
                 new ActivityPoseAnchor(165f, 0f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
             (RoomId.Bedroom, CharacterFsmState.Sleep) =>
-                new ActivityPoseAnchor(270f, -15f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
+                new ActivityPoseAnchor(265f, -14f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
             (RoomId.Garden, CharacterFsmState.TendGarden) =>
-                new ActivityPoseAnchor(136f, 0f, FacingRight: false, ShowFloorShadow: true, SuppressTilt: false),
+                new ActivityPoseAnchor(142f, 0f, FacingRight: false, ShowFloorShadow: true, SuppressTilt: false),
             _ => null
         };
 }

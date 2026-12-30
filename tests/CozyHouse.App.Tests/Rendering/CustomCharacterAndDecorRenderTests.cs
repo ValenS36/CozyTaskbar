@@ -383,14 +383,14 @@ public class CustomCharacterAndDecorRenderTests : IDisposable
         spriteSet.DrawFrame(canvas, paint, 170f, HouseStateEngine.FloorY, CharacterFsmState.Idle, pose, 0.0);
         canvas.Flush();
 
-        // Drawn height should be ~48 px above FloorY=103 (anchor_y=0.96 -> top ~57, so y < 52 must be transparent).
-        for (int y = 0; y < 52; y++)
+        // Drawn height should be ~72 px above FloorY=103 (anchor_y=0.96 -> top ~34, so y < 30 must be transparent).
+        for (int y = 0; y < 30; y++)
         {
             Assert.Equal(0, target.GetPixel(170, y).Alpha);
         }
 
-        // Core body area around y = 80 must be opaque purple.
-        Assert.Equal(255, target.GetPixel(170, 80).Alpha);
+        // Core body area around y = 70 must be opaque purple.
+        Assert.Equal(255, target.GetPixel(170, 70).Alpha);
         AssertMarginsTransparent(target, "oversized-128");
     }
 

@@ -21,7 +21,7 @@ public sealed class HouseStateEngine
     public const double ActiveWindowSeconds = 5.0;
 
     private const int CharacterHitWidth = 20;
-    private const int CharacterHitHeight = 40;
+    private const int CharacterHitHeight = 58;
     private const string CharacterTargetId = "character";
     private const string CharacterLabel = "Penghuni";
     private const string CharacterPlaceholderMessage = "Halo! Aku sedang menikmati suasana rumah.";

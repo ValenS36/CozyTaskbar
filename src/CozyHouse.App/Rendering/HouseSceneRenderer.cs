@@ -156,7 +156,7 @@ public sealed class HouseSceneRenderer : IDisposable
             {
                 float anchorX = engine.IsCharacterInViewedRoom ? engine.CharacterPosX : Width / 2f;
                 int anchorY = engine.IsCharacterInViewedRoom
-                    ? Math.Max(HouseStateEngine.RoofTopY + 12, renderFloorY - 44)
+                    ? Math.Max(HouseStateEngine.RoofTopY + 12, renderFloorY - 64)
                     : 54;
                 PlaceholderPixelAssets.DrawSpeechBubble(
                     _canvas,
