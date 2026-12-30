@@ -68,6 +68,69 @@ public class HouseSceneRendererTests
         Assert.True(hasOutline);
     }
 
+    [Fact]
+    public void RenderFrame_NightAtmosphereTintsInteriorWhileKeepingMarginsTransparent()
+    {
+        var engine = new HouseStateEngine(new FixedClock(), new FixedRandom(), RoomId.Garden);
+        using var renderer = new HouseSceneRenderer();
+
+        byte[] dayPixels = renderer.RenderFrame(engine, ambientHour: 13).Bytes;
+        byte[] nightPixels = renderer.RenderFrame(engine, ambientHour: 22).Bytes;
+
+        Assert.NotEqual(dayPixels, nightPixels);
+
+        SKBitmap nightFrame = renderer.RenderFrame(engine, ambientHour: 22);
+        for (int y = 0; y < HouseStateEngine.RoofTopY; y++)
+        {
+            for (int x = 0; x < HouseSceneRenderer.Width; x++)
+            {
+                Assert.Equal(0, nightFrame.GetPixel(x, y).Alpha);
+            }
+        }
+
+        for (int y = 0; y < HouseSceneRenderer.Height; y++)
+        {
+            for (int x = 0; x < HouseStateEngine.RoomLeftX; x++)
+            {
+                Assert.Equal(0, nightFrame.GetPixel(x, y).Alpha);
+            }
+
+            for (int x = HouseStateEngine.RoomRightX; x < HouseSceneRenderer.Width; x++)
+            {
+                Assert.Equal(0, nightFrame.GetPixel(x, y).Alpha);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(CharacterFsmState.Talk)]
+    [InlineData(CharacterFsmState.Study)]
+    [InlineData(CharacterFsmState.TendGarden)]
+    public void RenderFrame_Elevated72pxParticles_NeverBleedIntoTransparentMargins(CharacterFsmState state)
+    {
+        var engine = new HouseStateEngine(
+            new FixedClock(),
+            new FixedRandom(),
+            state == CharacterFsmState.TendGarden ? RoomId.Garden : RoomId.Bedroom,
+            new CharacterState("starter", state == CharacterFsmState.TendGarden ? RoomId.Garden : RoomId.Bedroom, state, 165f, new FixedClock().Now));
+
+        for (int i = 0; i < 12; i++)
+        {
+            engine.Tick(0.1f);
+        }
+
+        using var renderer = new HouseSceneRenderer();
+        SKBitmap frame = renderer.RenderFrame(engine);
+
+        for (int y = 0; y < HouseStateEngine.RoofTopY; y++)
+        {
+            for (int x = 0; x < HouseSceneRenderer.Width; x++)
+            {
+                Assert.Equal(0, frame.GetPixel(x, y).Alpha);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(RoomId.Kitchen)]
     [InlineData(RoomId.Living)]

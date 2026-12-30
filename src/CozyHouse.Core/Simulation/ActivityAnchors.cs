@@ -25,6 +25,8 @@ public static class ActivityAnchors
                 new ActivityPoseAnchor(98f, 0f, FacingRight: false, ShowFloorShadow: true, SuppressTilt: false),
             (RoomId.Kitchen, CharacterFsmState.Eat) =>
                 new ActivityPoseAnchor(186f, 0f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
+            (RoomId.Living, CharacterFsmState.Eat) =>
+                new ActivityPoseAnchor(112f, 0f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
             (RoomId.Bedroom, CharacterFsmState.Study) =>
                 new ActivityPoseAnchor(165f, 0f, FacingRight: true, ShowFloorShadow: false, SuppressTilt: true),
             (RoomId.Bedroom, CharacterFsmState.Sleep) =>

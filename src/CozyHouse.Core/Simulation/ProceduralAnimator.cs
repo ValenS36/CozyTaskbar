@@ -21,6 +21,10 @@ public sealed class ProceduralAnimator
     private const float WalkTiltFrequency = 8.0f;
     private const float WalkTiltAmplitudeDegrees = 3.0f;
     private const float SquashImpulseStrength = 0.14f;
+    private const float TransitionSquashStrength = 0.05f;
+    private const float LandingSquashStrength = 0.07f;
+    private const float SeatHopDurationSeconds = 0.18f;
+    private const float BedHopDurationSeconds = 0.26f;
     private const float SquashDecayRate = 10.0f;
 
     private readonly ActiveParticle[] _particles = new ActiveParticle[MaxActiveParticles];
@@ -32,20 +36,123 @@ public sealed class ProceduralAnimator
     private float _emitCooldown;
     private uint _emitSequence;
     private CharacterFsmState? _lastEmittingState;
+    private CharacterFsmState _lastState;
+    private bool _initialized;
+    private float _currentAnchorOffsetY;
+    private float _hopStartOffsetY;
+    private float _hopTargetOffsetY;
+    private float _hopArcHeight;
+    private float _hopElapsed;
+    private float _hopDuration;
+
+    public float VisualAnchorOffsetY { get; private set; }
 
     public void TriggerSquashImpulse()
     {
         _squashAmount = SquashImpulseStrength;
     }
 
-    public ProceduralPose Update(float deltaSeconds, CharacterFsmState state, bool facingRight)
+    public void TriggerCelebration(bool facingRight)
     {
+        TriggerSquashImpulse();
+        float direction = facingRight ? 1f : -1f;
+        for (int i = 0; i < 3 && _activeParticleCount < MaxActiveParticles; i++)
+        {
+            ParticleKind kind = i == 1 ? ParticleKind.Heart : ParticleKind.Sparkle;
+            float spreadX = (i - 1) * 9f;
+            _particles[_activeParticleCount++] = new ActiveParticle
+            {
+                Kind = kind,
+                OffsetX = spreadX + (2f * direction),
+                OffsetY = -62f - (i == 1 ? 4f : 0f),
+                VelocityX = (i - 1) * 5f,
+                VelocityY = -12f - (i % 2) * 3f,
+                Age = 0f,
+                Lifetime = 1.15f
+            };
+        }
+    }
+
+    public ProceduralPose Update(
+        float deltaSeconds,
+        CharacterFsmState state,
+        bool facingRight,
+        float targetAnchorOffsetY = 0f)
+    {
+        float safeTargetOffsetY = float.IsFinite(targetAnchorOffsetY) ? targetAnchorOffsetY : 0f;
+        if (!_initialized)
+        {
+            _initialized = true;
+            _lastState = state;
+            _currentAnchorOffsetY = safeTargetOffsetY;
+            _hopStartOffsetY = safeTargetOffsetY;
+            _hopTargetOffsetY = safeTargetOffsetY;
+            _hopDuration = 0f;
+            _hopElapsed = 0f;
+            VisualAnchorOffsetY = safeTargetOffsetY;
+        }
+
         float dt = float.IsFinite(deltaSeconds)
             ? Math.Clamp(deltaSeconds, 0f, MaxDeltaSeconds)
             : 0f;
 
         if (dt > 0f)
         {
+            if (MathF.Abs(safeTargetOffsetY - _hopTargetOffsetY) > 0.5f)
+            {
+                _hopStartOffsetY = _currentAnchorOffsetY;
+                _hopTargetOffsetY = safeTargetOffsetY;
+                _hopArcHeight = -6f;
+                _hopElapsed = 0f;
+                _hopDuration = BedHopDurationSeconds;
+            }
+            else if (_lastState != state)
+            {
+                if (_lastState == CharacterFsmState.Walk &&
+                    state is CharacterFsmState.Eat or CharacterFsmState.Study &&
+                    MathF.Abs(safeTargetOffsetY) < 0.5f)
+                {
+                    _hopStartOffsetY = _currentAnchorOffsetY;
+                    _hopTargetOffsetY = safeTargetOffsetY;
+                    _hopArcHeight = -3f;
+                    _hopElapsed = 0f;
+                    _hopDuration = SeatHopDurationSeconds;
+                }
+
+                if (_squashAmount < TransitionSquashStrength)
+                {
+                    _squashAmount = TransitionSquashStrength;
+                }
+            }
+
+            _lastState = state;
+
+            if (_hopDuration > 0f)
+            {
+                _hopElapsed += dt;
+                float t = Math.Clamp(_hopElapsed / _hopDuration, 0f, 1f);
+                float smooth = t * t * (3f - (2f * t));
+                float arc = _hopArcHeight * 4f * t * (1f - t);
+                _currentAnchorOffsetY = _hopStartOffsetY + ((_hopTargetOffsetY - _hopStartOffsetY) * smooth);
+                VisualAnchorOffsetY = _currentAnchorOffsetY + arc;
+
+                if (t >= 1f)
+                {
+                    _hopDuration = 0f;
+                    _currentAnchorOffsetY = _hopTargetOffsetY;
+                    VisualAnchorOffsetY = _hopTargetOffsetY;
+                    if (_squashAmount < LandingSquashStrength)
+                    {
+                        _squashAmount = LandingSquashStrength;
+                    }
+                }
+            }
+            else
+            {
+                _currentAnchorOffsetY = safeTargetOffsetY;
+                VisualAnchorOffsetY = safeTargetOffsetY;
+            }
+
             _breathPhase = (_breathPhase + dt * BreathingFrequency) % TwoPi;
 
             if (state == CharacterFsmState.Walk)
@@ -173,16 +280,22 @@ public sealed class ProceduralAnimator
         switch (state)
         {
             case CharacterFsmState.Sleep:
-                profile = new ParticleProfile(ParticleKind.Zzz, 6f, -18f, 3f, -7f, 0.85f, 1.8f);
+                profile = new ParticleProfile(ParticleKind.Zzz, 12f, -36f, 3f, -8f, 0.85f, 1.8f);
                 return true;
             case CharacterFsmState.Cook:
-                profile = new ParticleProfile(ParticleKind.Steam, 8f, -12f, 1.5f, -9f, 0.45f, 1.3f);
+                profile = new ParticleProfile(ParticleKind.Steam, 16f, -44f, 1.5f, -9f, 0.45f, 1.3f);
+                return true;
+            case CharacterFsmState.Eat:
+                profile = new ParticleProfile(ParticleKind.Steam, 8f, -38f, 1f, -7f, 0.70f, 1.1f);
                 return true;
             case CharacterFsmState.Talk:
-                profile = new ParticleProfile(ParticleKind.Heart, 4f, -20f, 2f, -10f, 0.45f, 1.1f);
+                profile = new ParticleProfile(ParticleKind.Heart, 6f, -62f, 2f, -10f, 0.45f, 1.1f);
                 return true;
             case CharacterFsmState.Study:
-                profile = new ParticleProfile(ParticleKind.Sparkle, 0f, -22f, 0f, -5f, 0.55f, 1.0f);
+                profile = new ParticleProfile(ParticleKind.Sparkle, 0f, -64f, 0f, -6f, 0.55f, 1.0f);
+                return true;
+            case CharacterFsmState.TendGarden:
+                profile = new ParticleProfile(ParticleKind.WaterDrop, 24f, -24f, 4f, 18f, 0.25f, 0.65f);
                 return true;
             default:
                 profile = default;

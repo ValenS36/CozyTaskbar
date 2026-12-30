@@ -42,6 +42,9 @@ public sealed class CharacterBehaviorFsm
     private float _stateTimer;
     private CharacterFsmState? _preTalkState;
     private float _preTalkTimer;
+    private CharacterFsmState? _pendingActivityState;
+    private ActivityPoseAnchor? _pendingActivityAnchor;
+    private bool _stopIdleOnArrival;
     private bool _avoidStudyOnNextTransition;
 
     public CharacterBehaviorFsm(IClock clock, IRandomSource random, CharacterState? initialState = null)
@@ -151,6 +154,9 @@ public sealed class CharacterBehaviorFsm
             _stateTimer = 0f;
             _preTalkState = null;
             _preTalkTimer = 0f;
+            _pendingActivityState = null;
+            _pendingActivityAnchor = null;
+            _stopIdleOnArrival = false;
             _avoidStudyOnNextTransition = false;
             return;
         }
@@ -187,6 +193,107 @@ public sealed class CharacterBehaviorFsm
         _stateTimer = TalkDurationSeconds;
     }
 
+    public void CommandActivity(RoomId room, CharacterFsmState activity)
+    {
+        if (IsFocusMode || !Enum.IsDefined(room) || !Enum.IsDefined(activity))
+        {
+            return;
+        }
+
+        _preTalkState = null;
+        _preTalkTimer = 0f;
+        _pendingActivityState = null;
+        _pendingActivityAnchor = null;
+        _stopIdleOnArrival = false;
+
+        ActivityPoseAnchor? anchor = ActivityAnchors.TryGetAnchor(room, activity);
+        if (anchor is { } target)
+        {
+            if (CurrentRoom != room)
+            {
+                CurrentRoom = room;
+                float spawnOffset = target.PosX > MidFloorX ? -36f : 36f;
+                PosX = Math.Clamp(target.PosX + spawnOffset, MinFloorX, MaxFloorX);
+            }
+
+            if (Math.Abs(PosX - target.PosX) > 2f)
+            {
+                CurrentState = CharacterFsmState.Walk;
+                _targetX = target.PosX;
+                FacingRight = _targetX >= PosX;
+                _pendingActivityState = activity;
+                _pendingActivityAnchor = target;
+                _stateTimer = Math.Max(WalkMinSeconds, Math.Abs(_targetX - PosX) / WalkSpeedPxPerSecond + 1f);
+            }
+            else
+            {
+                CurrentState = activity;
+                PosX = target.PosX;
+                FacingRight = target.FacingRight;
+                _targetX = target.PosX;
+                _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
+            }
+
+            return;
+        }
+
+        CurrentRoom = room;
+        CurrentState = activity;
+        _targetX = PosX;
+        _stateTimer = activity == CharacterFsmState.Talk
+            ? TalkDurationSeconds
+            : NextDuration(IdleMinSeconds, IdleMaxSeconds);
+    }
+
+    public void CommandWalkTo(RoomId room, float targetX)
+    {
+        if (IsFocusMode || !Enum.IsDefined(room) || !float.IsFinite(targetX))
+        {
+            return;
+        }
+
+        float clampedTarget = Math.Clamp(targetX, MinFloorX, MaxFloorX);
+        _preTalkState = null;
+        _preTalkTimer = 0f;
+        _pendingActivityState = null;
+        _pendingActivityAnchor = null;
+
+        if (CurrentRoom != room)
+        {
+            CurrentRoom = room;
+        }
+
+        if (Math.Abs(PosX - clampedTarget) > 2f)
+        {
+            CurrentState = CharacterFsmState.Walk;
+            _targetX = clampedTarget;
+            FacingRight = _targetX >= PosX;
+            _stopIdleOnArrival = true;
+            _stateTimer = Math.Max(WalkMinSeconds, Math.Abs(_targetX - PosX) / WalkSpeedPxPerSecond + 1f);
+        }
+        else
+        {
+            CurrentState = CharacterFsmState.Idle;
+            PosX = clampedTarget;
+            _targetX = clampedTarget;
+            _stopIdleOnArrival = false;
+            _stateTimer = NextDuration(IdleMinSeconds, IdleMaxSeconds);
+        }
+    }
+
+    public void FaceToward(float targetX)
+    {
+        if (IsFocusMode || CurrentState != CharacterFsmState.Idle || !float.IsFinite(targetX))
+        {
+            return;
+        }
+
+        if (Math.Abs(targetX - PosX) >= 4f)
+        {
+            FacingRight = targetX > PosX;
+        }
+    }
+
     public CharacterState ToSnapshot(string activeCharacterId)
     {
         string sanitizedId = string.IsNullOrWhiteSpace(activeCharacterId)
@@ -210,6 +317,28 @@ public sealed class CharacterBehaviorFsm
         if (distance <= maxStep)
         {
             PosX = Math.Clamp(_targetX, MinFloorX, MaxFloorX);
+            if (_pendingActivityState is { } pendingState && _pendingActivityAnchor is { } pendingAnchor)
+            {
+                _pendingActivityState = null;
+                _pendingActivityAnchor = null;
+                _stopIdleOnArrival = false;
+                CurrentState = pendingState;
+                PosX = pendingAnchor.PosX;
+                FacingRight = pendingAnchor.FacingRight;
+                _targetX = pendingAnchor.PosX;
+                _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
+                return true;
+            }
+
+            if (_stopIdleOnArrival)
+            {
+                _stopIdleOnArrival = false;
+                CurrentState = CharacterFsmState.Idle;
+                _targetX = PosX;
+                _stateTimer = NextDuration(IdleMinSeconds, IdleMaxSeconds);
+                return true;
+            }
+
             TransitionToNextState();
             return true;
         }
@@ -234,15 +363,20 @@ public sealed class CharacterBehaviorFsm
         _avoidStudyOnNextTransition = false;
 
         (RoomId nextRoom, CharacterFsmState nextState) = SelectNextActivity(hour, roll, avoidStudy);
+        RoomId previousRoom = CurrentRoom;
         CurrentRoom = nextRoom;
-        CurrentState = nextState;
+        _pendingActivityState = null;
+        _pendingActivityAnchor = null;
+        _stopIdleOnArrival = false;
 
         if (nextState == CharacterFsmState.Walk)
         {
+            CurrentState = CharacterFsmState.Walk;
             BeginWalk();
         }
         else if (nextState == CharacterFsmState.Idle)
         {
+            CurrentState = CharacterFsmState.Idle;
             _targetX = PosX;
             _stateTimer = NextDuration(IdleMinSeconds, IdleMaxSeconds);
         }
@@ -251,16 +385,36 @@ public sealed class CharacterBehaviorFsm
             ActivityPoseAnchor? anchor = ActivityAnchors.TryGetAnchor(nextRoom, nextState);
             if (anchor is { } target)
             {
-                PosX = target.PosX;
-                FacingRight = target.FacingRight;
-                _targetX = target.PosX;
+                if (nextRoom != previousRoom)
+                {
+                    float entryOffset = target.PosX > MidFloorX ? -32f : 32f;
+                    PosX = Math.Clamp(target.PosX + entryOffset, MinFloorX, MaxFloorX);
+                }
+
+                if (Math.Abs(PosX - target.PosX) > 2f)
+                {
+                    CurrentState = CharacterFsmState.Walk;
+                    _targetX = target.PosX;
+                    FacingRight = _targetX >= PosX;
+                    _pendingActivityState = nextState;
+                    _pendingActivityAnchor = target;
+                    _stateTimer = Math.Max(WalkMinSeconds, Math.Abs(_targetX - PosX) / WalkSpeedPxPerSecond + 1f);
+                }
+                else
+                {
+                    CurrentState = nextState;
+                    PosX = target.PosX;
+                    FacingRight = target.FacingRight;
+                    _targetX = target.PosX;
+                    _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
+                }
             }
             else
             {
+                CurrentState = nextState;
                 _targetX = PosX;
+                _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
             }
-
-            _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
         }
     }
 

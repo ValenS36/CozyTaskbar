@@ -34,8 +34,18 @@ public partial class OverlayWindow : Window
     private const double SpeechBubbleDurationSeconds = 3.5;
     private const double MaxFrameDeltaSeconds = 0.1;
     private const double AnimTimeWrapSeconds = 3600.0;
+    private const double HeadpatStrokeThresholdPx = 24.0;
+    private const double HeadpatCooldownSeconds = 4.0;
     private const int MaxSpeechBubbleLength = 34;
-    private const string CharacterGreetingMessage = "Halo! Senang bertemu lagi.";
+
+    private static readonly string[] HeadpatMessages =
+    [
+        "Hehe, terima kasih~",
+        "Nyaman sekali...",
+        "Semangat ya hari ini!"
+    ];
+
+    private static readonly SolidColorBrush TransparentBrush = CreateFrozenBrush(0, 0, 0, 0);
 
     private static readonly SolidColorBrush ActiveTabBackgroundBrush = CreateFrozenBrush(0x4E, 0x30, 0x22);
     private static readonly SolidColorBrush InactiveTabBackgroundBrush = CreateFrozenBrush(0x3B, 0x24, 0x1B);
@@ -63,6 +73,11 @@ public partial class OverlayWindow : Window
     private RoomId _lastObservedCharacterRoom;
     private string? _speechBubbleText;
     private double _speechBubbleRemainingSeconds;
+    private bool _isInteractiveMode;
+    private double? _lastHeadpatCursorX;
+    private double _headpatAccumulatedDistance;
+    private double _headpatCooldownRemaining;
+    private int _headpatMessageIndex;
 
     public OverlayWindow(
         HouseStateEngine engine,
@@ -103,6 +118,7 @@ public partial class OverlayWindow : Window
         };
 
         UpdateRoomTabsUi();
+        UpdateInteractiveButtonUi();
         RenderCurrentFrame();
 
         Loaded += OnWindowLoaded;
@@ -447,6 +463,11 @@ public partial class OverlayWindow : Window
 
         _engine.Tick((float)deltaSeconds);
 
+        if (_headpatCooldownRemaining > 0)
+        {
+            _headpatCooldownRemaining = Math.Max(0, _headpatCooldownRemaining - deltaSeconds);
+        }
+
         if (_engine.CharacterRoom != _lastObservedCharacterRoom)
         {
             _lastObservedCharacterRoom = _engine.CharacterRoom;
@@ -457,6 +478,33 @@ public partial class OverlayWindow : Window
         UpdateTimerInterval();
     }
 
+    public void TriggerCharacterCelebration(string message)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => TriggerCharacterCelebration(message));
+            return;
+        }
+
+        _engine.TriggerCelebration();
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            _speechBubbleText = message;
+            _speechBubbleRemainingSeconds = SpeechBubbleDurationSeconds;
+        }
+
+        if (!_isHidden)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
+
     private void RenderCurrentFrame()
     {
         _placedItemsByRoom.TryGetValue(_engine.ActiveViewedRoom, out IReadOnlyList<PlacedItem>? placedItems);
@@ -465,7 +513,8 @@ public partial class OverlayWindow : Window
             _speechBubbleText,
             placedItems,
             _activeSpriteSet,
-            _animTimeSeconds);
+            _animTimeSeconds,
+            DateTime.Now.Hour);
         CanvasControl.Present(frame, _currentScale);
     }
 
@@ -507,7 +556,7 @@ public partial class OverlayWindow : Window
         double tabFontSize = isCompact ? 9.0 : 10.5;
         Thickness tabPadding = isCompact ? new Thickness(4, 1, 4, 1) : new Thickness(7, 2, 7, 2);
         Thickness tabMargin = isCompact ? new Thickness(0, 0, 1, 0) : new Thickness(0, 0, 2, 0);
-        double iconWidth = isCompact ? 17 : 22;
+        double iconWidth = isCompact ? 15 : 22;
         double iconHeight = 20;
 
         ApplyTabLayout(KitchenTabButton, tabFontSize, tabPadding, tabMargin);
@@ -515,6 +564,7 @@ public partial class OverlayWindow : Window
         ApplyTabLayout(BedroomTabButton, tabFontSize, tabPadding, tabMargin);
         ApplyTabLayout(GardenTabButton, tabFontSize, tabPadding, new Thickness(0));
 
+        ApplyIconLayout(InteractiveButton, iconWidth, iconHeight);
         ApplyIconLayout(FocusButton, iconWidth, iconHeight);
         ApplyIconLayout(ChatButton, iconWidth, iconHeight);
         ApplyIconLayout(ShopButton, iconWidth, iconHeight);
@@ -577,6 +627,7 @@ public partial class OverlayWindow : Window
 
         RegisterInteraction();
         UpdateRoomTabsUi();
+        UpdateInteractiveButtonUi();
         RenderCurrentFrame();
     }
 
@@ -695,12 +746,90 @@ public partial class OverlayWindow : Window
         return new ScreenRect(area.Left, area.Top, area.Width, area.Height);
     }
 
-    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b) =>
+        CreateFrozenBrush(255, r, g, b);
+
+    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         brush.Freeze();
         return brush;
     }
+
+    private void UpdateInteractiveButtonUi()
+    {
+        if (_isInteractiveMode)
+        {
+            InteractiveButton.Background = ActiveTabBackgroundBrush;
+            InteractiveButton.BorderBrush = ActiveAccentBrush;
+            InteractiveButton.Foreground = ActiveAccentBrush;
+            InteractiveButton.ToolTip = "Mode Interaktif: Aktif (klik furnitur/lantai atau elus kepala)";
+        }
+        else
+        {
+            InteractiveButton.Background = TransparentBrush;
+            InteractiveButton.BorderBrush = TransparentBrush;
+            InteractiveButton.Foreground = CreamTextBrush;
+            InteractiveButton.ToolTip = "Mode Interaktif: Mati (klik untuk aktifkan)";
+        }
+    }
+
+    private static string GetTimeOfDayGreeting(int hour) => hour switch
+    {
+        >= 5 and <= 10 => "Selamat pagi! Semangat hari ini.",
+        >= 11 and <= 14 => "Selamat siang! Jangan lupa makan.",
+        >= 15 and <= 17 => "Selamat sore! Waktunya teh hangat.",
+        >= 18 and <= 21 => "Selamat malam! Bagaimana harimu?",
+        _ => "Sudah larut, yuk istirahat."
+    };
+
+    private void ResetHeadpatTracking()
+    {
+        _lastHeadpatCursorX = null;
+        _headpatAccumulatedDistance = 0;
+    }
+
+    private void CanvasControl_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_isInteractiveMode || _isHidden || _isClosed || !_engine.IsCharacterInViewedRoom)
+        {
+            return;
+        }
+
+        Point pt = e.GetPosition(CanvasControl);
+        ScreenPoint v = ScreenBoundsClamp.ScreenToVirtual(pt.X, pt.Y, _currentScale);
+
+        if (Math.Abs(v.X - _engine.CharacterPosX) <= 70.0)
+        {
+            _engine.LookToward((float)v.X);
+        }
+
+        if (_engine.IsPointInHeadZone(pt.X, pt.Y, _currentScale))
+        {
+            if (_lastHeadpatCursorX is { } prevX)
+            {
+                _headpatAccumulatedDistance += Math.Abs(v.X - prevX);
+            }
+
+            _lastHeadpatCursorX = v.X;
+            if (_headpatAccumulatedDistance >= HeadpatStrokeThresholdPx && _headpatCooldownRemaining <= 0)
+            {
+                ResetHeadpatTracking();
+                _headpatCooldownRemaining = HeadpatCooldownSeconds;
+                _engine.TriggerHeadpat();
+                string message = HeadpatMessages[_headpatMessageIndex % HeadpatMessages.Length];
+                _headpatMessageIndex++;
+                ShowSpeechBubble(message);
+            }
+        }
+        else
+        {
+            ResetHeadpatTracking();
+        }
+    }
+
+    private void CanvasControl_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e) =>
+        ResetHeadpatTracking();
 
     private void CanvasControl_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -722,7 +851,7 @@ public partial class OverlayWindow : Window
                 }
                 else
                 {
-                    ShowSpeechBubble(CharacterGreetingMessage);
+                    ShowSpeechBubble(GetTimeOfDayGreeting(DateTime.Now.Hour));
                 }
 
                 e.Handled = true;
@@ -735,13 +864,88 @@ public partial class OverlayWindow : Window
                     ToolRequested?.Invoke(this, hit.TargetId);
                     e.Handled = true;
                 }
+                else if (_isInteractiveMode && TryGetInteractiveFurnitureCommand(hit.TargetId, out RoomId targetRoom, out CharacterFsmState activity, out string bubble))
+                {
+                    _engine.CommandActivity(targetRoom, activity);
+                    _lastObservedCharacterRoom = _engine.CharacterRoom;
+                    UpdateRoomTabsUi();
+                    ShowSpeechBubble(bubble);
+                    e.Handled = true;
+                }
                 else if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
                 {
                     ShowSpeechBubble(hit.PlaceholderMessage);
                     e.Handled = true;
                 }
                 break;
+
+            case HitTargetKind.None:
+                if (_isInteractiveMode)
+                {
+                    ScreenPoint v = ScreenBoundsClamp.ScreenToVirtual(clickPoint.X, clickPoint.Y, _currentScale);
+                    if (v.X >= HouseStateEngine.RoomLeftX &&
+                        v.X < HouseStateEngine.RoomRightX &&
+                        v.Y >= HouseStateEngine.RoofTopY &&
+                        v.Y < ScreenBoundsClamp.VirtualHeight)
+                    {
+                        _engine.CommandWalkTo(_engine.ActiveViewedRoom, (float)v.X);
+                        _lastObservedCharacterRoom = _engine.CharacterRoom;
+                        UpdateRoomTabsUi();
+                        RegisterInteraction();
+                        e.Handled = true;
+                    }
+                }
+                break;
         }
+    }
+
+    private static bool TryGetInteractiveFurnitureCommand(
+        string? targetId,
+        out RoomId room,
+        out CharacterFsmState activity,
+        out string bubbleMessage)
+    {
+        switch (targetId)
+        {
+            case "stove":
+                room = RoomId.Kitchen;
+                activity = CharacterFsmState.Cook;
+                bubbleMessage = "Baik, aku masak dulu ya.";
+                return true;
+            case "dining_table":
+                room = RoomId.Kitchen;
+                activity = CharacterFsmState.Eat;
+                bubbleMessage = "Waktunya minum teh hangat.";
+                return true;
+            case "sofa":
+                room = RoomId.Living;
+                activity = CharacterFsmState.Eat;
+                bubbleMessage = "Santai sebentar di sofa.";
+                return true;
+            case "bed":
+                room = RoomId.Bedroom;
+                activity = CharacterFsmState.Sleep;
+                bubbleMessage = "Aku istirahat dulu ya...";
+                return true;
+            case "garden_plants":
+                room = RoomId.Garden;
+                activity = CharacterFsmState.TendGarden;
+                bubbleMessage = "Ayo siram tanaman taman!";
+                return true;
+            default:
+                room = default;
+                activity = default;
+                bubbleMessage = string.Empty;
+                return false;
+        }
+    }
+
+    private void InteractiveButton_Click(object sender, RoutedEventArgs e)
+    {
+        _isInteractiveMode = !_isInteractiveMode;
+        ResetHeadpatTracking();
+        UpdateInteractiveButtonUi();
+        ShowSpeechBubble(_isInteractiveMode ? "Mode interaktif aktif!" : "Mode interaktif dimatikan.");
     }
 
     private void HudBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

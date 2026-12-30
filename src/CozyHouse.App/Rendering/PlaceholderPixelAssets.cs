@@ -335,6 +335,11 @@ public static class PlaceholderPixelAssets
                 continue;
             }
 
+            if (py < HouseStateEngine.RoofTopY + 1 || py >= ScreenBoundsClamp.VirtualHeight - 2)
+            {
+                continue;
+            }
+
             switch (p.Kind)
             {
                 case ParticleKind.Zzz:
@@ -351,6 +356,10 @@ public static class PlaceholderPixelAssets
                     FillRect(canvas, paint, px + 1, py, 1, 3, MasterPalette.LampCore.WithAlpha(alpha));
                     FillRect(canvas, paint, px, py + 1, 3, 1, MasterPalette.LampGlow.WithAlpha(alpha));
                     FillRect(canvas, paint, px + 1, py + 1, 1, 1, MasterPalette.WallHighlight.WithAlpha(alpha));
+                    break;
+                case ParticleKind.WaterDrop:
+                    FillRect(canvas, paint, px, py + 1, 2, 2, MasterPalette.WindowSky.WithAlpha(alpha));
+                    FillRect(canvas, paint, px, py, 1, 1, MasterPalette.WindowSkyLight.WithAlpha(alpha));
                     break;
             }
         }

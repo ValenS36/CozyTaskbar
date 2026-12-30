@@ -290,18 +290,25 @@ public sealed class ActiveCharacterSpriteSet : IDisposable
             Manifest.FrameWidth,
             Manifest.FrameHeight);
 
-        bool suppressBreathingBob = suppressTilt && state == CharacterFsmState.Sleep;
-        float rawOffsetY = !suppressBreathingBob &&
-                           Manifest.ProceduralMotion.BreathingEnabled &&
-                           float.IsFinite(pose.OffsetY)
-            ? pose.OffsetY
-            : 0f;
+        bool suppressBreathing = suppressTilt && state == CharacterFsmState.Sleep;
         float anchorX = Manifest.NearestNeighbor ? MathF.Round(posX) : posX;
-        float anchorY = floorY + (Manifest.NearestNeighbor ? MathF.Round(rawOffsetY) : rawOffsetY);
+        float anchorY = floorY;
+
+        float breathScaleX = 1f;
+        float breathScaleY = 1f;
+        if (!suppressBreathing &&
+            Manifest.ProceduralMotion.BreathingEnabled &&
+            float.IsFinite(pose.OffsetY))
+        {
+            float normalizedBreath = Math.Clamp(pose.OffsetY / ProceduralAnimator.MaxOffsetYPx, -1f, 1f);
+            float amp = Math.Clamp(Manifest.ProceduralMotion.BreathingAmplitude, 0f, 0.04f);
+            breathScaleY = 1f + (normalizedBreath * amp);
+            breathScaleX = 1f - (normalizedBreath * amp * 0.4f);
+        }
 
         bool flipX = pose.FacingRight != Manifest.FacingDefaultRight;
-        float scaleX = (flipX ? -1f : 1f) * (float.IsFinite(pose.ScaleX) ? pose.ScaleX : 1f);
-        float scaleY = float.IsFinite(pose.ScaleY) ? pose.ScaleY : 1f;
+        float scaleX = (flipX ? -1f : 1f) * (float.IsFinite(pose.ScaleX) ? pose.ScaleX : 1f) * breathScaleX;
+        float scaleY = (float.IsFinite(pose.ScaleY) ? pose.ScaleY : 1f) * breathScaleY;
 
         SKColor previousColor = paint.Color;
         bool previousAntialias = paint.IsAntialias;

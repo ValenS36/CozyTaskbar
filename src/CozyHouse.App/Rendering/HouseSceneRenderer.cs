@@ -63,7 +63,8 @@ public sealed class HouseSceneRenderer : IDisposable
         string? speechBubbleText = null,
         IReadOnlyList<PlacedItem>? placedItems = null,
         ActiveCharacterSpriteSet? customCharacter = null,
-        double animTimeSeconds = 0)
+        double animTimeSeconds = 0,
+        int? ambientHour = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(engine);
@@ -152,6 +153,11 @@ public sealed class HouseSceneRenderer : IDisposable
                     engine.CurrentPose.Particles);
             }
 
+            if (ambientHour is { } hour)
+            {
+                DrawTimeOfDayAtmosphere(activeRoom, Math.Clamp(hour, 0, 23));
+            }
+
             if (!string.IsNullOrWhiteSpace(speechBubbleText))
             {
                 float anchorX = engine.IsCharacterInViewedRoom ? engine.CharacterPosX : Width / 2f;
@@ -212,6 +218,49 @@ public sealed class HouseSceneRenderer : IDisposable
             roomPlate.Width,
             roomPlate.Height);
         _canvas.DrawImage(roomPlate, destRect, NearestSampling);
+    }
+
+    private void DrawTimeOfDayAtmosphere(RoomId room, int hour)
+    {
+        SKColor? wash = hour switch
+        {
+            >= 6 and <= 10 => new SKColor(255, 244, 214, 10),
+            >= 11 and <= 15 => null,
+            >= 16 and <= 18 => new SKColor(232, 164, 68, 22),
+            _ => new SKColor(22, 26, 48, room == RoomId.Garden ? (byte)52 : (byte)38)
+        };
+
+        if (wash is not { } tint)
+        {
+            return;
+        }
+
+        SKRect interiorRect = SKRect.Create(
+            HouseStateEngine.RoomLeftX + 1,
+            HouseStateEngine.RoofTopY + 1,
+            HouseStateEngine.RoomRightX - HouseStateEngine.RoomLeftX - 2,
+            Height - HouseStateEngine.RoofTopY - 2);
+
+        _fillPaint.Color = tint;
+        _canvas.DrawRect(interiorRect, _fillPaint);
+
+        if (hour is >= 19 or <= 5)
+        {
+            SKRect lampRect = room switch
+            {
+                RoomId.Kitchen => SKRect.Create(196, 36, 58, 38),
+                RoomId.Living => SKRect.Create(92, 26, 62, 46),
+                RoomId.Bedroom => SKRect.Create(166, 54, 34, 22),
+                RoomId.Garden => SKRect.Create(248, 24, 36, 26),
+                _ => SKRect.Empty
+            };
+
+            if (!lampRect.IsEmpty)
+            {
+                _fillPaint.Color = new SKColor(248, 210, 122, 24);
+                _canvas.DrawRect(lampRect, _fillPaint);
+            }
+        }
     }
 
     private SKImage? GetOrLoadRoomPlate(RoomId room, bool pullKitchenChair)

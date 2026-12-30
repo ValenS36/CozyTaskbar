@@ -59,6 +59,7 @@ public partial class App : WpfApplication
     private IClock? _clock;
     private string? _coversDirectory;
     private DispatcherTimer? _focusTickTimer;
+    private readonly Dictionary<RoomId, int> _placedDecorCountsByRoom = new();
     private bool _cleanedUp;
 
     static App()
@@ -176,7 +177,9 @@ public partial class App : WpfApplication
 
             foreach (RoomId room in Enum.GetValues<RoomId>())
             {
-                _overlayWindow.SetRoomDecor(room, _decorRepository.ListPlacedItems(room));
+                IReadOnlyList<PlacedItem> initialItems = _decorRepository.ListPlacedItems(room);
+                _placedDecorCountsByRoom[room] = initialItems.Count;
+                _overlayWindow.SetRoomDecor(room, initialItems);
             }
 
             LoadInitialActiveCharacter();
@@ -369,6 +372,7 @@ public partial class App : WpfApplication
 
         _openShopDecorWindow?.RefreshState();
         _openChatWindow?.RefreshHeaderState();
+        _overlayWindow?.TriggerCharacterCelebration($"+{coins} koin! Keren!");
     }
 
     private void OnFocusTimerTick(object? sender, EventArgs e) =>
@@ -379,7 +383,7 @@ public partial class App : WpfApplication
         string message = record.CoinsEarned > 0
             ? $"Sesi fokus selesai! +{record.CoinsEarned} koin."
             : "Sesi fokus selesai!";
-        _overlayWindow?.ShowNotificationBubble(message);
+        _overlayWindow?.TriggerCharacterCelebration(message);
         if (record.CoinsEarned > 0)
         {
             _openShopDecorWindow?.RefreshState();
@@ -627,7 +631,15 @@ public partial class App : WpfApplication
             return;
         }
 
-        _overlayWindow.SetRoomDecor(room, _decorRepository.ListPlacedItems(room));
+        IReadOnlyList<PlacedItem> items = _decorRepository.ListPlacedItems(room);
+        _placedDecorCountsByRoom.TryGetValue(room, out int previousCount);
+        _placedDecorCountsByRoom[room] = items.Count;
+        _overlayWindow.SetRoomDecor(room, items);
+
+        if (items.Count > previousCount && _engine is not null && room == _engine.ActiveViewedRoom)
+        {
+            _overlayWindow.TriggerCharacterCelebration("Wah, ruangannya makin rapi!");
+        }
     }
 
     private void LoadInitialActiveCharacter()

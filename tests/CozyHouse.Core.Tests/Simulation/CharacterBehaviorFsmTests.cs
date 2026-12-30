@@ -303,6 +303,67 @@ public class CharacterBehaviorFsmTests
     }
 
     [Fact]
+    public void CommandActivity_WalksToFurnitureAnchorFirstThenEntersActivity()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        var fsm = new CharacterBehaviorFsm(
+            clock,
+            new FixedRandom(0),
+            new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Idle, 150f, clock.Now));
+
+        fsm.CommandActivity(RoomId.Kitchen, CharacterFsmState.Cook);
+        Assert.Equal(RoomId.Kitchen, fsm.CurrentRoom);
+        Assert.Equal(CharacterFsmState.Walk, fsm.CurrentState);
+        Assert.Equal(150f, fsm.PosX);
+
+        for (int i = 0; i < 40; i++)
+        {
+            fsm.Update(0.1f);
+        }
+
+        ActivityPoseAnchor? cookAnchor = ActivityAnchors.TryGetAnchor(RoomId.Kitchen, CharacterFsmState.Cook);
+        Assert.NotNull(cookAnchor);
+        Assert.Equal(CharacterFsmState.Cook, fsm.CurrentState);
+        Assert.Equal(cookAnchor.Value.PosX, fsm.PosX);
+        Assert.Equal(cookAnchor.Value.FacingRight, fsm.FacingRight);
+    }
+
+    [Fact]
+    public void CommandWalkTo_AndFaceToward_BehaveAsExpected()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        var fsm = new CharacterBehaviorFsm(
+            clock,
+            new FixedRandom(0),
+            new CharacterState("starter", RoomId.Living, CharacterFsmState.Idle, 160f, clock.Now));
+
+        fsm.FaceToward(100f);
+        Assert.False(fsm.FacingRight);
+
+        fsm.FaceToward(240f);
+        Assert.True(fsm.FacingRight);
+
+        fsm.CommandWalkTo(RoomId.Living, 220f);
+        Assert.Equal(CharacterFsmState.Walk, fsm.CurrentState);
+
+        // FaceToward must be ignored while walking.
+        fsm.FaceToward(100f);
+        Assert.True(fsm.FacingRight);
+
+        for (int i = 0; i < 30; i++)
+        {
+            fsm.Update(0.1f);
+        }
+
+        Assert.True(fsm.PosX >= 219f);
+
+        ActivityPoseAnchor? sofaAnchor = ActivityAnchors.TryGetAnchor(RoomId.Living, CharacterFsmState.Eat);
+        Assert.NotNull(sofaAnchor);
+        Assert.Equal(112f, sofaAnchor.Value.PosX);
+        Assert.False(sofaAnchor.Value.ShowFloorShadow);
+    }
+
+    [Fact]
     public void TriggerClickReaction_EntersTalkTemporarily_RestoresState_AndIgnoresFocusMode()
     {
         var clock = new FakeClock(new DateTimeOffset(2026, 12, 27, 10, 0, 0, TimeSpan.Zero));

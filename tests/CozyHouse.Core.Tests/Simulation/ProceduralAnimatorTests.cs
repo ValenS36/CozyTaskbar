@@ -22,8 +22,10 @@ public class ProceduralAnimatorTests
     [Theory]
     [InlineData(CharacterFsmState.Sleep, ParticleKind.Zzz)]
     [InlineData(CharacterFsmState.Cook, ParticleKind.Steam)]
+    [InlineData(CharacterFsmState.Eat, ParticleKind.Steam)]
     [InlineData(CharacterFsmState.Talk, ParticleKind.Heart)]
     [InlineData(CharacterFsmState.Study, ParticleKind.Sparkle)]
+    [InlineData(CharacterFsmState.TendGarden, ParticleKind.WaterDrop)]
     public void Update_EmitsStateSpecificParticles(CharacterFsmState state, ParticleKind expected)
     {
         var animator = new ProceduralAnimator();
@@ -34,6 +36,46 @@ public class ProceduralAnimatorTests
         }
 
         Assert.Contains(pose.Particles, p => p.Kind == expected);
+    }
+
+    [Fact]
+    public void Update_BedOffsetTransition_FollowsSmoothParabolicHopArc()
+    {
+        var animator = new ProceduralAnimator();
+        animator.Update(0f, CharacterFsmState.Idle, true, 0f);
+        Assert.Equal(0f, animator.VisualAnchorOffsetY);
+
+        // Mid-hop onto bed (target -14f): parabolic arc lifts above -14f briefly before settling.
+        bool sawArcLift = false;
+        for (int i = 0; i < 6; i++)
+        {
+            animator.Update(0.04f, CharacterFsmState.Sleep, true, -14f);
+            if (animator.VisualAnchorOffsetY < -14f)
+            {
+                sawArcLift = true;
+            }
+        }
+
+        Assert.True(sawArcLift, $"Expected parabolic arc lift above -14f, got final {animator.VisualAnchorOffsetY}.");
+
+        for (int i = 0; i < 10; i++)
+        {
+            animator.Update(0.05f, CharacterFsmState.Sleep, true, -14f);
+        }
+
+        Assert.Equal(-14f, animator.VisualAnchorOffsetY);
+    }
+
+    [Fact]
+    public void TriggerCelebration_EmitsBoundedSparklesAndHearts()
+    {
+        var animator = new ProceduralAnimator();
+        animator.TriggerCelebration(true);
+        ProceduralPose pose = animator.Update(0f, CharacterFsmState.Talk, true);
+
+        Assert.InRange(pose.Particles.Count, 1, ProceduralAnimator.MaxActiveParticles);
+        Assert.Contains(pose.Particles, p => p.Kind == ParticleKind.Heart);
+        Assert.Contains(pose.Particles, p => p.Kind == ParticleKind.Sparkle);
     }
 
     [Theory]

@@ -12,7 +12,8 @@ public enum ParticleKind
     Zzz,
     Steam,
     Heart,
-    Sparkle
+    Sparkle,
+    WaterDrop
 }
 
 /// <summary>

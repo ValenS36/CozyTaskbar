@@ -45,7 +45,7 @@ public sealed class HouseStateEngine
 
         _fsm = new CharacterBehaviorFsm(clock, random, initialCharacter);
         ActiveViewedRoom = Enum.IsDefined(startRoom) ? startRoom : RoomId.Bedroom;
-        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
     }
 
     public RoomId ActiveViewedRoom { get; private set; }
@@ -53,7 +53,7 @@ public sealed class HouseStateEngine
     public bool IsCharacterInViewedRoom => CharacterRoom == ActiveViewedRoom;
     public CharacterFsmState CharacterState => _fsm.CurrentState;
     public float CharacterPosX => _fsm.PosX;
-    public float CharacterRenderOffsetY => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.OffsetY ?? 0f;
+    public float CharacterRenderOffsetY => _animator.VisualAnchorOffsetY;
     public bool ShowCharacterFloorShadow => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.ShowFloorShadow ?? true;
     public bool SuppressCharacterTilt => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.SuppressTilt ?? false;
     public ProceduralPose CurrentPose { get; private set; }
@@ -82,7 +82,7 @@ public sealed class HouseStateEngine
     public void Tick(float deltaSeconds)
     {
         _fsm.Update(deltaSeconds);
-        CurrentPose = _animator.Update(deltaSeconds, _fsm.CurrentState, _fsm.FacingRight);
+        CurrentPose = _animator.Update(deltaSeconds, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
     }
 
     public void SetFocusMode(bool active)
@@ -93,7 +93,57 @@ public sealed class HouseStateEngine
             ActiveViewedRoom = RoomId.Bedroom;
         }
 
-        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
+    }
+
+    public void CommandActivity(RoomId room, CharacterFsmState activity)
+    {
+        _fsm.CommandActivity(room, activity);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
+    }
+
+    public void CommandWalkTo(RoomId room, float virtualX)
+    {
+        _fsm.CommandWalkTo(room, virtualX);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
+    }
+
+    public void LookToward(float virtualX)
+    {
+        _fsm.FaceToward(virtualX);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
+    }
+
+    public void TriggerHeadpat()
+    {
+        _fsm.TriggerClickReaction();
+        _animator.TriggerCelebration(_fsm.FacingRight);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
+    }
+
+    public void TriggerCelebration()
+    {
+        if (!_fsm.IsFocusMode)
+        {
+            _fsm.TriggerClickReaction();
+        }
+
+        _animator.TriggerCelebration(_fsm.FacingRight);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
+    }
+
+    public bool IsPointInHeadZone(double screenX, double screenY, int scale)
+    {
+        if (!IsCharacterInViewedRoom || !double.IsFinite(screenX) || !double.IsFinite(screenY))
+        {
+            return false;
+        }
+
+        ScreenPoint virtualPoint = ScreenBoundsClamp.ScreenToVirtual(screenX, screenY, scale);
+        double feetY = FloorY + CharacterRenderOffsetY;
+        return Math.Abs(virtualPoint.X - CharacterPosX) <= 18.0 &&
+               virtualPoint.Y >= feetY - 68.0 &&
+               virtualPoint.Y <= feetY - 36.0;
     }
 
     public HitTestResult HitTest(double screenX, double screenY, int scale)
@@ -141,8 +191,11 @@ public sealed class HouseStateEngine
     {
         _fsm.TriggerClickReaction();
         _animator.TriggerSquashImpulse();
-        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight);
+        CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
     }
+
+    private float GetTargetAnchorOffsetY() =>
+        ActivityAnchors.TryGetAnchor(_fsm.CurrentRoom, _fsm.CurrentState)?.OffsetY ?? 0f;
 
     public static int GetTargetFps(bool isHidden, double secondsSinceInteraction)
     {
