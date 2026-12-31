@@ -13,6 +13,8 @@ namespace CozyHouse.App.Overlay;
 public static class MonitorWorkAreaHelper
 {
     private const uint MonitorDefaultToNearest = 0x00000002;
+    private const int MdtEffectiveDpi = 0;
+    private const double BaseDpi = 96.0;
 
     public static ScreenRect GetWorkAreaForWindow(Window window, DpiScale? dpiOverride = null)
     {
@@ -98,13 +100,38 @@ public static class MonitorWorkAreaHelper
             return false;
         }
 
-        var (dpiX, dpiY) = GetDpiScale(visual, dpiOverride);
+        var (dpiX, dpiY) = GetMonitorDpiScale(monitor, visual, dpiOverride);
         workArea = new ScreenRect(
             info.rcWork.Left / dpiX,
             info.rcWork.Top / dpiY,
             pixelWidth / dpiX,
             pixelHeight / dpiY);
         return true;
+    }
+
+    private static (double DpiX, double DpiY) GetMonitorDpiScale(IntPtr monitor, Visual? visual, DpiScale? dpiOverride)
+    {
+        if (dpiOverride is { } overrideValue)
+        {
+            double ox = double.IsFinite(overrideValue.DpiScaleX) && overrideValue.DpiScaleX > 0.0 ? overrideValue.DpiScaleX : 1.0;
+            double oy = double.IsFinite(overrideValue.DpiScaleY) && overrideValue.DpiScaleY > 0.0 ? overrideValue.DpiScaleY : 1.0;
+            return (ox, oy);
+        }
+
+        try
+        {
+            if (GetDpiForMonitor(monitor, MdtEffectiveDpi, out uint mdpiX, out uint mdpiY) == 0 &&
+                mdpiX > 0 && mdpiY > 0)
+            {
+                return (mdpiX / BaseDpi, mdpiY / BaseDpi);
+            }
+        }
+        catch (Exception)
+        {
+            // Fall back to visual/system DPI if shcore GetDpiForMonitor is unavailable.
+        }
+
+        return GetDpiScale(visual, dpiOverride: null);
     }
 
     private static (double DpiX, double DpiY) GetDpiScale(Visual? visual, DpiScale? dpiOverride)
@@ -120,12 +147,31 @@ public static class MonitorWorkAreaHelper
         }
         else
         {
-            return (1.0, 1.0);
+            return GetSystemDpiScale();
         }
 
         double dpiX = double.IsFinite(dpi.DpiScaleX) && dpi.DpiScaleX > 0.0 ? dpi.DpiScaleX : 1.0;
         double dpiY = double.IsFinite(dpi.DpiScaleY) && dpi.DpiScaleY > 0.0 ? dpi.DpiScaleY : 1.0;
         return (dpiX, dpiY);
+    }
+
+    private static (double DpiX, double DpiY) GetSystemDpiScale()
+    {
+        try
+        {
+            uint systemDpi = GetDpiForSystem();
+            if (systemDpi > 0)
+            {
+                double scale = systemDpi / BaseDpi;
+                return (scale, scale);
+            }
+        }
+        catch (Exception)
+        {
+            // Fall back to 1.0 if GetDpiForSystem is unavailable.
+        }
+
+        return (1.0, 1.0);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -162,4 +208,10 @@ public static class MonitorWorkAreaHelper
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hMonitor, int dpiType, out uint dpiX, out uint dpiY);
 }

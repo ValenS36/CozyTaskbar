@@ -1396,34 +1396,6 @@ public partial class SettingsWindow : Window
         return characterId.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
     }
 
-    private static string SanitizeVoiceIdForFileName(string? rawVoiceId)
-    {
-        if (string.IsNullOrWhiteSpace(rawVoiceId))
-        {
-            return "custom";
-        }
-
-        var builder = new StringBuilder(Math.Min(rawVoiceId.Length, 64));
-        foreach (char ch in rawVoiceId)
-        {
-            if (builder.Length >= 64)
-            {
-                break;
-            }
-
-            if ((ch >= 'A' && ch <= 'Z') ||
-                (ch >= 'a' && ch <= 'z') ||
-                (ch >= '0' && ch <= '9') ||
-                ch == '_' ||
-                ch == '-')
-            {
-                builder.Append(ch);
-            }
-        }
-
-        return builder.Length > 0 ? builder.ToString() : "custom";
-    }
-
     private static bool IsPathInsideDirectory(string candidatePath, string baseDirectory)
     {
         string fullBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory));
@@ -1614,7 +1586,7 @@ public partial class SettingsWindow : Window
                 {
                     string cacheDir = Path.GetFullPath(TtsClientService.GetDefaultAudioCacheDirectory());
                     Directory.CreateDirectory(cacheDir);
-                    string safeVoiceId = SanitizeVoiceIdForFileName(result.Value.VoiceId);
+                    string safeVoiceId = TtsClientService.SanitizeVoiceIdForFileName(result.Value.VoiceId);
                     string previewPath = Path.GetFullPath(Path.Combine(cacheDir, $"voice_preview_{safeVoiceId}.wav"));
                     if (!IsPathInsideDirectory(previewPath, cacheDir))
                     {
