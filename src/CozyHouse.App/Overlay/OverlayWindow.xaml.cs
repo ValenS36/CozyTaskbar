@@ -76,6 +76,7 @@ public partial class OverlayWindow : Window
     private static readonly SolidColorBrush InactiveTabBackgroundBrush = CreateFrozenBrush(0x3B, 0x24, 0x1B);
     private static readonly SolidColorBrush OutlineBorderBrush = CreateFrozenBrush(0x1E, 0x13, 0x10);
     private static readonly SolidColorBrush CreamTextBrush = CreateFrozenBrush(0xF2, 0xDE, 0xC4);
+    private static readonly SolidColorBrush MutedTextBrush = CreateFrozenBrush(0xC8, 0xAE, 0x92);
     private static readonly SolidColorBrush ActiveAccentBrush = CreateFrozenBrush(0xF2, 0xC9, 0x6B);
     private static readonly Geometry SoundOnGeometry = CreateFrozenGeometry(
         "M 1.5,4.5 L 3.8,4.5 L 6.5,2.2 L 6.5,9.8 L 3.8,7.5 L 1.5,7.5 Z M 8.3,4.1 A 2.8,2.8 0 0 1 8.3,7.9 M 9.8,2.5 A 4.8,4.8 0 0 1 9.8,9.5");
@@ -104,6 +105,9 @@ public partial class OverlayWindow : Window
     private double _speechBubbleRemainingSeconds;
     private bool _isInteractiveMode;
     private bool _isSoundEnabled = true;
+    private int _coinBalance;
+    private long _lastClockMinuteKey = -1;
+    private long _hamburgerPopupClosedTimestamp;
     private double? _lastHeadpatCursorX;
     private double _headpatAccumulatedDistance;
     private double _headpatCooldownRemaining;
@@ -118,7 +122,8 @@ public partial class OverlayWindow : Window
         SettingsRepository settingsRepository,
         CharacterStateRepository characterStateRepository,
         OverlaySettings initialSettings,
-        bool initialSoundEnabled = true)
+        bool initialSoundEnabled = true,
+        int initialCoinBalance = 0)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(renderer);
@@ -152,9 +157,12 @@ public partial class OverlayWindow : Window
         };
 
         _isSoundEnabled = initialSoundEnabled;
+        _coinBalance = Math.Max(0, initialCoinBalance);
         UpdateRoomTabsUi();
         UpdateInteractiveButtonUi();
         UpdateSoundButtonUi();
+        UpdateCoinBalanceDisplay();
+        UpdateClockDisplay(force: true);
         RenderCurrentFrame();
 
         Loaded += OnWindowLoaded;
@@ -183,6 +191,23 @@ public partial class OverlayWindow : Window
 
         _isSoundEnabled = enabled;
         UpdateSoundButtonUi();
+    }
+
+    public void SetCoinBalance(int balance)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetCoinBalance(balance));
+            return;
+        }
+
+        _coinBalance = Math.Max(0, balance);
+        UpdateCoinBalanceDisplay();
     }
 
     public bool IsHidden => _isHidden;
@@ -267,6 +292,7 @@ public partial class OverlayWindow : Window
         _isHidden = hidden;
         if (hidden)
         {
+            HamburgerPopup.IsOpen = false;
             _timer.Stop();
             _currentTargetFps = 0;
             Hide();
@@ -276,6 +302,7 @@ public partial class OverlayWindow : Window
             _lastTickTimestamp = Stopwatch.GetTimestamp();
             RegisterInteraction();
             UpdateRoomTabsUi();
+            UpdateClockDisplay(force: true);
             Show();
             Activate();
             RenderCurrentFrame();
@@ -485,6 +512,7 @@ public partial class OverlayWindow : Window
         }
 
         _isClosed = true;
+        HamburgerPopup.IsOpen = false;
         Loaded -= OnWindowLoaded;
         Closed -= OnWindowClosed;
         _timer.Stop();
@@ -554,6 +582,7 @@ public partial class OverlayWindow : Window
             }
         }
 
+        UpdateClockDisplay();
         RenderCurrentFrame();
         UpdateTimerInterval();
     }
@@ -637,23 +666,24 @@ public partial class OverlayWindow : Window
         double tabFontSize = isCompact ? 8.5 : 10.5;
         Thickness tabPadding = isCompact ? new Thickness(3, 1, 3, 1) : new Thickness(7, 2, 7, 2);
         Thickness tabMargin = isCompact ? new Thickness(0, 0, 1, 0) : new Thickness(0, 0, 2, 0);
-        double iconWidth = isCompact ? 14 : 22;
-        double iconHeight = 20;
 
         ApplyTabLayout(KitchenTabButton, tabFontSize, tabPadding, tabMargin);
         ApplyTabLayout(LivingTabButton, tabFontSize, tabPadding, tabMargin);
         ApplyTabLayout(BedroomTabButton, tabFontSize, tabPadding, tabMargin);
         ApplyTabLayout(GardenTabButton, tabFontSize, tabPadding, new Thickness(0));
 
-        ApplyIconLayout(InteractiveButton, iconWidth, iconHeight);
-        ApplyIconLayout(SoundButton, iconWidth, iconHeight);
-        ApplyIconLayout(FocusButton, iconWidth, iconHeight);
-        ApplyIconLayout(ChatButton, iconWidth, iconHeight);
-        ApplyIconLayout(ShopButton, iconWidth, iconHeight);
-        ApplyIconLayout(DecorButton, iconWidth, iconHeight);
-        ApplyIconLayout(SettingsButton, iconWidth, iconHeight);
-        ApplyIconLayout(DragButton, iconWidth, iconHeight);
-        ApplyIconLayout(HideButton, iconWidth, iconHeight);
+        HamburgerButton.Width = isCompact ? 20 : 26;
+        HamburgerButton.Height = isCompact ? 18 : 22;
+        HamburgerButton.Margin = isCompact ? new Thickness(0, 3, 4, 0) : new Thickness(0, 5, 6, 0);
+
+        CoinBadgeBorder.Padding = isCompact ? new Thickness(4, 0, 4, 0) : new Thickness(6, 1, 6, 1);
+        CoinBadgeBorder.Margin = isCompact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 6, 0);
+        CoinBalanceText.FontSize = isCompact ? 9 : 10.5;
+        ClockTimeText.FontSize = isCompact ? 9.5 : 11;
+
+        Visibility dateVisibility = isCompact ? Visibility.Collapsed : Visibility.Visible;
+        ClockSeparatorText.Visibility = dateVisibility;
+        ClockDateText.Visibility = dateVisibility;
 
         HudBar.Padding = isCompact ? new Thickness(2, 0, 2, 0) : new Thickness(4, 0, 4, 0);
     }
@@ -663,12 +693,6 @@ public partial class OverlayWindow : Window
         button.FontSize = fontSize;
         button.Padding = padding;
         button.Margin = margin;
-    }
-
-    private static void ApplyIconLayout(Button button, double width, double height)
-    {
-        button.Width = width;
-        button.Height = height;
     }
 
     private void UpdateRoomTabsUi()
@@ -845,13 +869,32 @@ public partial class OverlayWindow : Window
         return geometry;
     }
 
+    private void UpdateCoinBalanceDisplay()
+    {
+        CoinBalanceText.Text = HudClockFormatter.FormatCoins(_coinBalance);
+        CoinBadgeBorder.ToolTip = $"Saldo koin: {_coinBalance} koin";
+    }
+
+    private void UpdateClockDisplay(bool force = false)
+    {
+        HudClockSnapshot snapshot = HudClockFormatter.Format(DateTimeOffset.Now);
+        if (!force && snapshot.MinuteKey == _lastClockMinuteKey)
+        {
+            return;
+        }
+
+        _lastClockMinuteKey = snapshot.MinuteKey;
+        ClockTimeText.Text = snapshot.TimeText;
+        ClockDateText.Text = snapshot.ShortDateText;
+        ClockInfoPanel.ToolTip = $"{snapshot.FullDateText} ({snapshot.TimeText}) • Seret bar untuk menggeser rumah";
+    }
+
     private void UpdateSoundButtonUi()
     {
         SoundIconPath.Data = _isSoundEnabled ? SoundOnGeometry : SoundOffGeometry;
-        SoundButton.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
-        SoundButton.ToolTip = _isSoundEnabled
-            ? "Suara: Aktif (klik untuk bisukan)"
-            : "Suara: Dibisukan (klik untuk aktifkan)";
+        SoundMenuButton.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
+        SoundMenuStatusText.Text = _isSoundEnabled ? "Aktif" : "Dibisukan";
+        SoundMenuStatusText.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
     }
 
     private static VoiceCueKind GetGreetingCue(int hour) => hour switch
@@ -874,20 +917,10 @@ public partial class OverlayWindow : Window
 
     private void UpdateInteractiveButtonUi()
     {
-        if (_isInteractiveMode)
-        {
-            InteractiveButton.Background = ActiveTabBackgroundBrush;
-            InteractiveButton.BorderBrush = ActiveAccentBrush;
-            InteractiveButton.Foreground = ActiveAccentBrush;
-            InteractiveButton.ToolTip = "Mode Interaktif: Aktif (klik furnitur/lantai atau elus kepala)";
-        }
-        else
-        {
-            InteractiveButton.Background = TransparentBrush;
-            InteractiveButton.BorderBrush = TransparentBrush;
-            InteractiveButton.Foreground = CreamTextBrush;
-            InteractiveButton.ToolTip = "Mode Interaktif: Mati (klik untuk aktifkan)";
-        }
+        HamburgerInteractiveDot.Visibility = _isInteractiveMode ? Visibility.Visible : Visibility.Collapsed;
+        InteractiveMenuButton.Foreground = _isInteractiveMode ? ActiveAccentBrush : CreamTextBrush;
+        InteractiveMenuStatusText.Text = _isInteractiveMode ? "Aktif" : "Mati";
+        InteractiveMenuStatusText.Foreground = _isInteractiveMode ? ActiveAccentBrush : MutedTextBrush;
     }
 
     private static string GetTimeOfDayGreeting(int hour) => hour switch
@@ -1071,8 +1104,30 @@ public partial class OverlayWindow : Window
         }
     }
 
+    private void HamburgerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (HamburgerPopup.IsOpen)
+        {
+            HamburgerPopup.IsOpen = false;
+            return;
+        }
+
+        double elapsedMs = (Stopwatch.GetTimestamp() - _hamburgerPopupClosedTimestamp) * 1000.0 / Stopwatch.Frequency;
+        if (_hamburgerPopupClosedTimestamp != 0 && elapsedMs < 200.0)
+        {
+            return;
+        }
+
+        RegisterInteraction();
+        HamburgerPopup.IsOpen = true;
+    }
+
+    private void HamburgerPopup_Closed(object? sender, EventArgs e) =>
+        _hamburgerPopupClosedTimestamp = Stopwatch.GetTimestamp();
+
     private void InteractiveButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         _isInteractiveMode = !_isInteractiveMode;
         ResetHeadpatTracking();
         UpdateInteractiveButtonUi();
@@ -1082,6 +1137,7 @@ public partial class OverlayWindow : Window
 
     private void SoundButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         SoundToggleRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -1095,15 +1151,6 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private void DragButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
-        {
-            e.Handled = true;
-            BeginDragMove();
-        }
-    }
-
     private void KitchenTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Kitchen);
     private void LivingTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Living);
     private void BedroomTabButton_Click(object sender, RoutedEventArgs e) => SwitchRoom(RoomId.Bedroom);
@@ -1111,33 +1158,42 @@ public partial class OverlayWindow : Window
 
     private void FocusButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         ToolRequested?.Invoke(this, "focus");
     }
 
     private void ChatButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         ToolRequested?.Invoke(this, "chat");
     }
 
     private void ShopButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         ToolRequested?.Invoke(this, "shop");
     }
 
     private void DecorButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         ToolRequested?.Invoke(this, "decor");
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
+        HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         ToolRequested?.Invoke(this, "settings");
     }
 
-    private void HideButton_Click(object sender, RoutedEventArgs e) => SetHiddenState(true);
+    private void HideButton_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerPopup.IsOpen = false;
+        SetHiddenState(true);
+    }
 }

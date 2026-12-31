@@ -191,7 +191,8 @@ public partial class App : WpfApplication
                 settingsRepository,
                 characterStateRepository,
                 clampedSettings,
-                _audioSettings.SoundEnabled);
+                _audioSettings.SoundEnabled,
+                _coinLedgerRepository.GetBalance());
 
             foreach (RoomId room in Enum.GetValues<RoomId>())
             {
@@ -417,6 +418,7 @@ public partial class App : WpfApplication
 
         _openShopDecorWindow?.RefreshState();
         _openChatWindow?.RefreshHeaderState();
+        RefreshOverlayCoinBalance();
         _overlayWindow?.TriggerCharacterCelebration($"+{coins} koin! Keren!");
         _audioService?.PlayCue(VoiceCueKind.TaskReward);
     }
@@ -485,6 +487,7 @@ public partial class App : WpfApplication
         if (record.CoinsEarned > 0)
         {
             _openShopDecorWindow?.RefreshState();
+            RefreshOverlayCoinBalance();
         }
         PlaySoftNotificationSound(VoiceCueKind.PomodoroDone);
     }
@@ -764,7 +767,11 @@ public partial class App : WpfApplication
 
         DetachShopDecorWindowEvents();
         _openShopDecorWindow = window;
-        _openShopDecorClosedHandler = (_, _) => DetachShopDecorWindowEvents();
+        _openShopDecorClosedHandler = (_, _) =>
+        {
+            DetachShopDecorWindowEvents();
+            RefreshOverlayCoinBalance();
+        };
         window.ItemPurchased += OnShopItemPurchased;
         window.Closed += _openShopDecorClosedHandler;
     }
@@ -790,9 +797,13 @@ public partial class App : WpfApplication
 
     private void OnShopItemPurchased(object? sender, ShopItem item)
     {
+        RefreshOverlayCoinBalance();
         _overlayWindow?.TriggerCharacterCelebration($"Yey! {item.Name} dibeli!");
         _audioService?.PlayCue(VoiceCueKind.ShopBuy);
     }
+
+    private void RefreshOverlayCoinBalance() =>
+        _overlayWindow?.SetCoinBalance(_coinLedgerRepository?.GetBalance() ?? 0);
 
     private void OnRoomDecorChanged(RoomId room)
     {
