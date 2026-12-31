@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -1378,6 +1379,59 @@ public partial class SettingsWindow : Window
         UpdateTtsProviderUi();
     }
 
+    private static bool IsValidCharacterIdSegment(string characterId)
+    {
+        if (string.IsNullOrWhiteSpace(characterId))
+        {
+            return false;
+        }
+
+        if (characterId.Contains("..", StringComparison.Ordinal) ||
+            characterId.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, ':']) >= 0 ||
+            Path.IsPathRooted(characterId))
+        {
+            return false;
+        }
+
+        return characterId.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+    }
+
+    private static string SanitizeVoiceIdForFileName(string? rawVoiceId)
+    {
+        if (string.IsNullOrWhiteSpace(rawVoiceId))
+        {
+            return "custom";
+        }
+
+        var builder = new StringBuilder(Math.Min(rawVoiceId.Length, 64));
+        foreach (char ch in rawVoiceId)
+        {
+            if (builder.Length >= 64)
+            {
+                break;
+            }
+
+            if ((ch >= 'A' && ch <= 'Z') ||
+                (ch >= 'a' && ch <= 'z') ||
+                (ch >= '0' && ch <= '9') ||
+                ch == '_' ||
+                ch == '-')
+            {
+                builder.Append(ch);
+            }
+        }
+
+        return builder.Length > 0 ? builder.ToString() : "custom";
+    }
+
+    private static bool IsPathInsideDirectory(string candidatePath, string baseDirectory)
+    {
+        string fullBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory));
+        string fullCandidate = Path.GetFullPath(candidatePath);
+        string baseWithSeparator = fullBase + Path.DirectorySeparatorChar;
+        return fullCandidate.StartsWith(baseWithSeparator, StringComparison.OrdinalIgnoreCase);
+    }
+
     private void OpenVoicesFolderButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosed)
@@ -1395,9 +1449,22 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        if (!IsValidCharacterIdSegment(targetCharId))
+        {
+            ShowAudioStatus("ID karakter tidak valid untuk membuka folder suara.", StatusTone.Error);
+            return;
+        }
+
         try
         {
-            string voicesDir = Path.Combine(_charactersDirectory, targetCharId, "voices");
+            string baseDir = Path.GetFullPath(_charactersDirectory);
+            string voicesDir = Path.GetFullPath(Path.Combine(baseDir, targetCharId, "voices"));
+            if (!IsPathInsideDirectory(voicesDir, baseDir))
+            {
+                ShowAudioStatus("Lokasi folder suara berada di luar direktori karakter yang diizinkan.", StatusTone.Error);
+                return;
+            }
+
             Directory.CreateDirectory(voicesDir);
             Process.Start(new ProcessStartInfo(voicesDir) { UseShellExecute = true });
             ShowAudioStatus($"Folder suara dibuka: {voicesDir}", StatusTone.Info);
@@ -1545,13 +1612,21 @@ public partial class SettingsWindow : Window
             {
                 try
                 {
-                    string cacheDir = TtsClientService.GetDefaultAudioCacheDirectory();
+                    string cacheDir = Path.GetFullPath(TtsClientService.GetDefaultAudioCacheDirectory());
                     Directory.CreateDirectory(cacheDir);
-                    string previewPath = Path.Combine(cacheDir, $"voice_preview_{result.Value.VoiceId}.wav");
-                    File.WriteAllBytes(previewPath, result.Value.SampleWavBytes);
-                    _onPlayAudioFile?.Invoke(previewPath);
+                    string safeVoiceId = SanitizeVoiceIdForFileName(result.Value.VoiceId);
+                    string previewPath = Path.GetFullPath(Path.Combine(cacheDir, $"voice_preview_{safeVoiceId}.wav"));
+                    if (!IsPathInsideDirectory(previewPath, cacheDir))
+                    {
+                        Trace.TraceWarning("Blocked voice design preview write outside audio cache directory.");
+                    }
+                    else
+                    {
+                        File.WriteAllBytes(previewPath, result.Value.SampleWavBytes);
+                        _onPlayAudioFile?.Invoke(previewPath);
+                    }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
                 {
                     Trace.TraceWarning($"Failed to save/play voice design preview: {ex.Message}");
                 }

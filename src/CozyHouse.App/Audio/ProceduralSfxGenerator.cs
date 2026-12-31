@@ -56,9 +56,27 @@ public static class ProceduralSfxGenerator
             if (!File.Exists(path) || new FileInfo(path).Length < 44)
             {
                 byte[] wav = generator();
-                string tempPath = path + ".tmp";
-                File.WriteAllBytes(tempPath, wav);
-                File.Move(tempPath, path, overwrite: true);
+                string tempPath = path + '.' + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(tempPath, wav);
+                    File.Move(tempPath, path, overwrite: true);
+                }
+                catch
+                {
+                    try
+                    {
+                        if (File.Exists(tempPath))
+                        {
+                            File.Delete(tempPath);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+
+                    throw;
+                }
             }
 
             paths[fileName] = path;

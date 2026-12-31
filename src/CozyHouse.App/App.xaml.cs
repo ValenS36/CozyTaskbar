@@ -1,6 +1,8 @@
-using System.Diagnostics;
+using System.IO;
 using System.Media;
 using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -30,6 +32,11 @@ namespace CozyHouse.App;
 /// </summary>
 public partial class App : WpfApplication
 {
+    private const string SingleInstanceMutexName = @"Local\CozyTaskbarHouse_SingleInstance_v1";
+
+    private Mutex? _singleInstanceMutex;
+    private bool _ownsSingleInstanceMutex;
+    private bool _exceptionHandlersRegistered;
     private HouseSceneRenderer? _renderer;
     private OverlayWindow? _overlayWindow;
     private TrayIconController? _trayController;
@@ -79,6 +86,15 @@ public partial class App : WpfApplication
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        RegisterGlobalExceptionHandlers();
+
+        if (!TryAcquireSingleInstanceMutex())
+        {
+            AppLogger.Info("Another instance of CozyTaskbarHouse is already running. Exiting.");
+            Shutdown(0);
+            return;
+        }
 
         try
         {
@@ -233,8 +249,9 @@ public partial class App : WpfApplication
             _startupGreetingTimer.Tick += OnStartupGreetingTimerTick;
             _startupGreetingTimer.Start();
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("Fatal error during application startup.", ex);
             DisposeResources();
             throw;
         }
@@ -264,6 +281,82 @@ public partial class App : WpfApplication
         base.OnExit(e);
     }
 
+    private void RegisterGlobalExceptionHandlers()
+    {
+        if (_exceptionHandlersRegistered)
+        {
+            return;
+        }
+
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        _exceptionHandlersRegistered = true;
+    }
+
+    private void UnregisterGlobalExceptionHandlers()
+    {
+        if (!_exceptionHandlersRegistered)
+        {
+            return;
+        }
+
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        _exceptionHandlersRegistered = false;
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        AppLogger.Error("Unhandled dispatcher exception.", e.Exception);
+    }
+
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception ex)
+        {
+            AppLogger.Error($"Unhandled AppDomain exception (IsTerminating={e.IsTerminating}).", ex);
+        }
+        else
+        {
+            AppLogger.Error($"Unhandled AppDomain exception object (IsTerminating={e.IsTerminating}): {e.ExceptionObject}");
+        }
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        AppLogger.Error("Unobserved task exception.", e.Exception);
+        e.SetObserved();
+    }
+
+    private bool TryAcquireSingleInstanceMutex()
+    {
+        try
+        {
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
+            _ownsSingleInstanceMutex = createdNew;
+            if (!createdNew)
+            {
+                try
+                {
+                    _ownsSingleInstanceMutex = _singleInstanceMutex.WaitOne(0, false);
+                }
+                catch (AbandonedMutexException)
+                {
+                    _ownsSingleInstanceMutex = true;
+                }
+            }
+
+            return _ownsSingleInstanceMutex;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or WaitHandleCannotBeOpenedException or IOException or ArgumentException)
+        {
+            AppLogger.Warn($"Single-instance mutex check failed; continuing startup: {ex.Message}");
+            return true;
+        }
+    }
+
     private void PersistStateSafe()
     {
         try
@@ -272,7 +365,7 @@ public partial class App : WpfApplication
         }
         catch (Exception ex)
         {
-            Trace.TraceWarning($"Failed to persist state during shutdown: {ex.Message}");
+            AppLogger.Warn($"Failed to persist state during shutdown: {ex.Message}");
         }
     }
 
@@ -389,6 +482,32 @@ public partial class App : WpfApplication
             _renderer?.Dispose();
             _renderer = null;
         });
+
+        RunCleanupSafe("release single-instance mutex", () =>
+        {
+            if (_singleInstanceMutex is not null)
+            {
+                try
+                {
+                    if (_ownsSingleInstanceMutex)
+                    {
+                        _singleInstanceMutex.ReleaseMutex();
+                    }
+                }
+                catch (ApplicationException ex)
+                {
+                    AppLogger.Warn($"Failed to release single-instance mutex: {ex.Message}");
+                }
+                finally
+                {
+                    _ownsSingleInstanceMutex = false;
+                    _singleInstanceMutex.Dispose();
+                    _singleInstanceMutex = null;
+                }
+            }
+        });
+
+        RunCleanupSafe("detach global exception handlers", UnregisterGlobalExceptionHandlers);
     }
 
     private static void RunCleanupSafe(string stepName, Action action)
@@ -399,7 +518,7 @@ public partial class App : WpfApplication
         }
         catch (Exception ex)
         {
-            Trace.TraceWarning($"Cleanup step '{stepName}' failed: {ex.Message}");
+            AppLogger.Warn($"Cleanup step '{stepName}' failed: {ex.Message}");
         }
     }
 
@@ -517,7 +636,7 @@ public partial class App : WpfApplication
         }
         catch (Exception ex)
         {
-            Trace.TraceWarning($"Failed to play notification sound: {ex.Message}");
+            AppLogger.Warn($"Failed to play notification sound: {ex.Message}");
         }
     }
 
@@ -679,12 +798,12 @@ public partial class App : WpfApplication
             AiResult<bool> result = await _audioService.SpeakTextAsync(text);
             if (!result.IsSuccess && !string.IsNullOrWhiteSpace(result.ErrorMessage))
             {
-                Trace.TraceWarning($"Auto-speak TTS skipped/failed: {result.ErrorMessage}");
+                AppLogger.Warn($"Auto-speak TTS skipped/failed: {result.ErrorMessage}");
             }
         }
         catch (Exception ex)
         {
-            Trace.TraceWarning($"Auto-speak TTS error: {ex.Message}");
+            AppLogger.Warn($"Auto-speak TTS error: {ex.Message}");
         }
     }
 
@@ -847,7 +966,7 @@ public partial class App : WpfApplication
             return;
         }
 
-        Trace.TraceWarning(
+        AppLogger.Warn(
             $"Failed to load saved custom character '{_activeCharacterId}', falling back to starter: {errorMessage}");
         _activeCharacterId = CharacterPackValidator.StarterCharacterId;
         _audioService?.SetCharacterVoiceClips(null);
