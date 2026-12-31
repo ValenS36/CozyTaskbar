@@ -44,9 +44,12 @@ public sealed class HouseStateEngine
         ArgumentNullException.ThrowIfNull(random);
 
         _fsm = new CharacterBehaviorFsm(clock, random, initialCharacter);
+        _fsm.AutonomousActivityStarted += (_, state) => AutonomousActivityStarted?.Invoke(this, state);
         ActiveViewedRoom = Enum.IsDefined(startRoom) ? startRoom : RoomId.Bedroom;
         CurrentPose = _animator.Update(0f, _fsm.CurrentState, _fsm.FacingRight, GetTargetAnchorOffsetY());
     }
+
+    public event EventHandler<CharacterFsmState>? AutonomousActivityStarted;
 
     public RoomId ActiveViewedRoom { get; private set; }
     public RoomId CharacterRoom => _fsm.CurrentRoom;
@@ -56,6 +59,7 @@ public sealed class HouseStateEngine
     public float CharacterRenderOffsetY => _animator.VisualAnchorOffsetY;
     public bool ShowCharacterFloorShadow => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.ShowFloorShadow ?? true;
     public bool SuppressCharacterTilt => ActivityAnchors.TryGetAnchor(CharacterRoom, CharacterState)?.SuppressTilt ?? false;
+    public bool LastClickWasWhileSleeping => _fsm.LastClickWasWhileSleeping;
     public ProceduralPose CurrentPose { get; private set; }
     public IReadOnlyList<RoomDefinition> Rooms => DefaultRooms;
 

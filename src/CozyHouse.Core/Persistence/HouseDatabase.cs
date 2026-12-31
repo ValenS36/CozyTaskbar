@@ -9,7 +9,7 @@ namespace CozyHouse.Core.Persistence;
 /// </summary>
 public sealed class HouseDatabase(string dbPath)
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     private const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS settings (
@@ -121,6 +121,30 @@ public sealed class HouseDatabase(string dbPath)
             content TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS companion_bond (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            bond_points INTEGER NOT NULL DEFAULT 0,
+            current_streak_days INTEGER NOT NULL DEFAULT 0,
+            last_active_date TEXT,
+            total_headpats INTEGER NOT NULL DEFAULT 0,
+            total_chats INTEGER NOT NULL DEFAULT 0,
+            mood TEXT NOT NULL DEFAULT 'Hangat',
+            updated_at TEXT NOT NULL
+        );
+        """;
+
+    private const string CompanionBondTableSql = """
+        CREATE TABLE IF NOT EXISTS companion_bond (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            bond_points INTEGER NOT NULL DEFAULT 0,
+            current_streak_days INTEGER NOT NULL DEFAULT 0,
+            last_active_date TEXT,
+            total_headpats INTEGER NOT NULL DEFAULT 0,
+            total_chats INTEGER NOT NULL DEFAULT 0,
+            mood TEXT NOT NULL DEFAULT 'Hangat',
+            updated_at TEXT NOT NULL
+        );
         """;
 
     private static readonly RoomId[] SeedRoomOrder =
@@ -201,12 +225,25 @@ public sealed class HouseDatabase(string dbPath)
             }
         }
 
-        if (userVersion == 0)
+        if (userVersion < 2)
         {
+            using (var migrateCmd = connection.CreateCommand())
+            {
+                migrateCmd.Transaction = transaction;
+                migrateCmd.CommandText = CompanionBondTableSql;
+                migrateCmd.ExecuteNonQuery();
+            }
+
+            SeedInitialCompanionBond(connection, transaction);
+
             using var setVersionCmd = connection.CreateCommand();
             setVersionCmd.Transaction = transaction;
             setVersionCmd.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion};";
             setVersionCmd.ExecuteNonQuery();
+        }
+        else
+        {
+            SeedInitialCompanionBond(connection, transaction);
         }
 
         transaction.Commit();
@@ -249,6 +286,20 @@ public sealed class HouseDatabase(string dbPath)
         cmd.Parameters.AddWithValue("$roomId", RoomId.Bedroom.ToDbKey());
         cmd.Parameters.AddWithValue("$fsmState", nameof(CharacterFsmState.Idle));
         cmd.Parameters.AddWithValue("$posX", CharacterStateRepository.DefaultPosX);
+        cmd.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        cmd.ExecuteNonQuery();
+    }
+
+    private static void SeedInitialCompanionBond(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            INSERT OR IGNORE INTO companion_bond (
+                id, bond_points, current_streak_days, last_active_date, total_headpats, total_chats, mood, updated_at
+            )
+            VALUES (1, 0, 0, NULL, 0, 0, 'Hangat', $updatedAt);
+            """;
         cmd.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
         cmd.ExecuteNonQuery();
     }

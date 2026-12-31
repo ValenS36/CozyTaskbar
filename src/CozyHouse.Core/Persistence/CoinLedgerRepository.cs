@@ -12,6 +12,7 @@ public sealed class CoinLedgerRepository(HouseDatabase database)
     public const string ReasonAiTask = "task_ai";
     public const string ReasonStudyBonus = "study_bonus";
     public const string ReasonShopPurchase = "shop_purchase";
+    public const string ReasonShopRefund = "shop_refund";
 
     private readonly HouseDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
 

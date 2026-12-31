@@ -53,6 +53,10 @@ public sealed class AudioAndTtsTests : IDisposable
         Assert.True(defaults.SoundEnabled);
         Assert.Equal(AudioSettings.DefaultGeminiTtsModel, defaults.TtsModel);
         Assert.Equal("ja-JP", defaults.TtsLanguageCode);
+        Assert.Equal("off", defaults.AmbientMode);
+        Assert.Equal(0.35, defaults.AmbientVolume);
+        Assert.Equal(0.60, defaults.SfxVolume);
+        Assert.True(defaults.AutonomousActivityVoiceEnabled);
 
         var custom = new AudioSettings(
             SoundEnabled: false,
@@ -66,7 +70,11 @@ public sealed class AudioAndTtsTests : IDisposable
             TtsLanguageCode: "ja-JP",
             TtsStyle: "gentle whisper",
             CustomTtsEndpointUrl: "http://127.0.0.1:50021/synthesize",
-            MaxTtsChars: 999);
+            MaxTtsChars: 999,
+            AmbientMode: "RAIN",
+            AmbientVolume: 1.5,
+            SfxVolume: -0.2,
+            AutonomousActivityVoiceEnabled: false);
 
         repo.Save(custom);
         AudioSettings loaded = repo.Load();
@@ -83,6 +91,26 @@ public sealed class AudioAndTtsTests : IDisposable
         Assert.Equal("gentle whisper", loaded.TtsStyle);
         Assert.Equal("http://127.0.0.1:50021/synthesize", loaded.CustomTtsEndpointUrl);
         Assert.Equal(AudioSettings.MaxMaxTtsChars, loaded.MaxTtsChars);
+        Assert.Equal("rain", loaded.AmbientMode);
+        Assert.Equal(1.0, loaded.AmbientVolume);
+        Assert.Equal(0.0, loaded.SfxVolume);
+        Assert.False(loaded.AutonomousActivityVoiceEnabled);
+
+        // Invalid ambient mode falls back to "off", fireplace persists properly.
+        repo.Save(custom with { AmbientMode = "thunderstorm" });
+        Assert.Equal("off", repo.Load().AmbientMode);
+        repo.Save(custom with { AmbientMode = "fireplace", AmbientVolume = 0.42, SfxVolume = 0.77 });
+        AudioSettings fireplace = repo.Load();
+        Assert.Equal("fireplace", fireplace.AmbientMode);
+        Assert.Equal(0.42, fireplace.AmbientVolume);
+        Assert.Equal(0.77, fireplace.SfxVolume);
+
+        // Backward-compatible 12-arg constructor still compiles and uses defaults.
+        var legacy = new AudioSettings(true, 0.8, true, true, false, TtsProviderKind.Gemini, "m", "v", "ja-JP", "s", "", 220);
+        Assert.Equal("off", legacy.AmbientMode);
+        Assert.Equal(0.35, legacy.AmbientVolume);
+        Assert.Equal(0.60, legacy.SfxVolume);
+        Assert.True(legacy.AutonomousActivityVoiceEnabled);
 
         Assert.Throws<ArgumentException>(() =>
             repo.Save(custom with { CustomTtsEndpointUrl = "http://example.com/tts" }));

@@ -399,29 +399,53 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
             : context.Settings.CharacterDisplayName.Trim();
         string localTime = context.LocalNow.ToString("yyyy-MM-dd HH:mm (zzz)", CultureInfo.InvariantCulture);
         string roomName = context.CurrentRoom.ToDisplayName();
+        int focusMinutes = Math.Max(0, context.TodayFocusMinutes);
+        int coinBalance = Math.Max(0, context.CoinBalance);
+        int bondLevel = Math.Clamp(context.BondLevel, 1, 10);
+        int streakDays = Math.Max(0, context.StreakDays);
 
-        return string.Join(
-            '\n',
+        var lines = new List<string>
+        {
             persona,
             string.Empty,
             "Konteks rumah saat ini:",
             $"- Nama karakter: {displayName}",
             $"- Waktu lokal: {localTime}",
             $"- Ruangan aktif: {roomName}",
-            $"- Status aktivitas: {context.FsmState}");
+            $"- Status aktivitas: {context.FsmState}",
+            $"- Fokus hari ini: {focusMinutes} menit",
+            $"- Saldo koin: {coinBalance}",
+            $"- Level keakraban: {bondLevel}",
+            $"- Streak harian: {streakDays} hari"
+        };
+
+        if (!string.IsNullOrWhiteSpace(context.PendingTasksSummary))
+        {
+            lines.Add($"- Task tertunda: {context.PendingTasksSummary.Trim()}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(context.RecentBooksSummary))
+        {
+            lines.Add($"- Buku terbaru: {context.RecentBooksSummary.Trim()}");
+        }
+
+        return string.Join('\n', lines);
     }
 
     private static string BuildTaskSystemPrompt(AiHouseContext context)
     {
         string localTime = context.LocalNow.ToString("yyyy-MM-dd HH:mm (zzz)", CultureInfo.InvariantCulture);
         string roomName = context.CurrentRoom.ToDisplayName();
+        string pendingLine = string.IsNullOrWhiteSpace(context.PendingTasksSummary)
+            ? string.Empty
+            : $"\nHindari membuat task duplikat dengan daftar yang sudah tertunda berikut: {context.PendingTasksSummary.Trim()}";
 
         return $$"""
             Kamu membantu mengubah tujuan pengguna menjadi satu task produktif dalam bahasa Indonesia.
             Balas hanya dengan satu objek JSON valid tanpa teks lain:
             {"title":"judul singkat","description":"langkah singkat","category":"Umum","difficulty":"easy|medium|hard","suggested_coins":20}
             Aturan: title wajib terisi, difficulty harus easy/medium/hard, suggested_coins bilangan bulat 10-100.
-            Konteks: waktu lokal {{localTime}}, ruangan aktif {{roomName}}.
+            Konteks: waktu lokal {{localTime}}, ruangan aktif {{roomName}}.{{pendingLine}}
             """;
     }
 

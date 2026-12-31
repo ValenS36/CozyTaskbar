@@ -695,6 +695,57 @@ public sealed class AiClientServiceTests
         Assert.Contains("[REDACTED]", result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task SendChatAsync_AndGenerateTaskAsync_IncludeRichHouseContextInSystemPrompts()
+    {
+        var handler = new FakeHttpMessageHandler((req, body) =>
+        {
+            string reply = body.Contains("objek JSON valid", StringComparison.Ordinal)
+                ? """{"choices":[{"message":{"role":"assistant","content":"{\"title\":\"Baca bab 4\",\"description\":\"Fokus 25 menit\",\"category\":\"Belajar\",\"difficulty\":\"easy\",\"suggested_coins\":15}"}}]}"""
+                : """{"choices":[{"message":{"role":"assistant","content":"Semangat belajarnya ya!"}}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(reply, Encoding.UTF8, "application/json")
+            };
+        });
+        using var httpClient = new HttpClient(handler);
+        var service = new AiClientService(httpClient, new InMemorySecretStore(TestApiKey));
+
+        var settings = AiSettings.CreateDefault() with { ModelName = "gpt-4o-mini" };
+        var context = new AiHouseContext(
+            FixedNow,
+            RoomId.Bedroom,
+            CharacterFsmState.Study,
+            settings,
+            TodayFocusMinutes: 75,
+            CoinBalance: 240,
+            PendingTasksSummary: "Rapikan meja, Kirim laporan",
+            BondLevel: 4,
+            StreakDays: 6,
+            RecentBooksSummary: "Atomic Habits");
+
+        AiResult<string> chatResult = await service.SendChatAsync(context, [], "Halo!");
+        Assert.True(chatResult.IsSuccess);
+
+        AiResult<AiTaskDraft> taskResult = await service.GenerateTaskAsync(context, "Beri saran belajar");
+        Assert.True(taskResult.IsSuccess);
+
+        Assert.Equal(2, handler.Requests.Count);
+        using JsonDocument chatDoc = JsonDocument.Parse(handler.Requests[0].Body);
+        string chatSystem = chatDoc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
+        Assert.Contains("75 menit", chatSystem);
+        Assert.Contains("240", chatSystem);
+        Assert.Contains("4", chatSystem);
+        Assert.Contains("6 hari", chatSystem);
+        Assert.Contains("Rapikan meja, Kirim laporan", chatSystem);
+        Assert.Contains("Atomic Habits", chatSystem);
+
+        using JsonDocument taskDoc = JsonDocument.Parse(handler.Requests[1].Body);
+        string taskSystem = taskDoc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
+        Assert.Contains("Rapikan meja, Kirim laporan", taskSystem);
+        Assert.Contains("duplikat", taskSystem, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class OversizedResponseContent(int totalBytes) : HttpContent
     {
         protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)

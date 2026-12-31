@@ -87,7 +87,13 @@ public sealed record AiHouseContext(
     DateTimeOffset LocalNow,
     RoomId CurrentRoom,
     CharacterFsmState FsmState,
-    AiSettings Settings);
+    AiSettings Settings,
+    int TodayFocusMinutes = 0,
+    int CoinBalance = 0,
+    string? PendingTasksSummary = null,
+    int BondLevel = 1,
+    int StreakDays = 0,
+    string? RecentBooksSummary = null);
 
 public sealed record AiTaskDraft(
     string Title,

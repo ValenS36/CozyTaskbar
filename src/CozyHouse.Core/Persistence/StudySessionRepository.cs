@@ -117,6 +117,67 @@ public sealed class StudySessionRepository(HouseDatabase database)
         return checked((int)total);
     }
 
+    public (int Last7DaysMinutes, int StudyStreakDays) GetWeeklyFocusStats(DateTimeOffset localNow)
+    {
+        using var connection = _database.OpenConnection();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT actual_minutes, started_at
+            FROM study_sessions
+            WHERE actual_minutes > 0;
+            """;
+
+        DateOnly today = DateOnly.FromDateTime(localNow.Date);
+        DateOnly windowStart = today.AddDays(-6);
+        long last7DaysTotal = 0;
+        var activeDays = new HashSet<DateOnly>();
+
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            if (reader.IsDBNull(1))
+            {
+                continue;
+            }
+
+            string rawStartedAt = reader.GetString(1);
+            if (!DateTimeOffset.TryParse(
+                    rawStartedAt,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out var startedAt))
+            {
+                continue;
+            }
+
+            DateOnly sessionDay = DateOnly.FromDateTime(startedAt.ToOffset(localNow.Offset).Date);
+            activeDays.Add(sessionDay);
+
+            if (sessionDay >= windowStart && sessionDay <= today)
+            {
+                last7DaysTotal += reader.GetInt64(0);
+            }
+        }
+
+        int streakDays = 0;
+        DateOnly cursor = activeDays.Contains(today)
+            ? today
+            : activeDays.Contains(today.AddDays(-1))
+                ? today.AddDays(-1)
+                : default;
+
+        if (cursor != default)
+        {
+            while (activeDays.Contains(cursor))
+            {
+                streakDays++;
+                cursor = cursor.AddDays(-1);
+            }
+        }
+
+        return (checked((int)last7DaysTotal), streakDays);
+    }
+
     private static StudySessionRecord MapRecord(SqliteDataReader reader)
     {
         string id = reader.GetString(0);

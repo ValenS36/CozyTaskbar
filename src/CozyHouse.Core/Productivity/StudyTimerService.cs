@@ -61,9 +61,18 @@ public sealed class StudyTimerService(
     public static int CalculateFlowtimeBreakMinutes(int actualFocusMinutes) =>
         Math.Max(1, Math.Max(0, actualFocusMinutes) / 5);
 
-    public void StartFocus(StudyTechnique technique)
+    public void StartFocus(StudyTechnique technique) =>
+        BeginFocus(GetPreset(technique));
+
+    public void StartCustomFocus(int focusMinutes, int breakMinutes)
     {
-        StudyPreset preset = GetPreset(technique);
+        int clampedFocus = Math.Clamp(focusMinutes, 1, 180);
+        int clampedBreak = Math.Clamp(breakMinutes, 1, 60);
+        BeginFocus(new StudyPreset(StudyTechnique.Pomodoro, "Custom", clampedFocus, clampedBreak, false));
+    }
+
+    private void BeginFocus(StudyPreset preset)
+    {
         DateTimeOffset now = _clock.Now;
 
         _preset = preset;

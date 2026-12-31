@@ -488,6 +488,64 @@ public sealed class StudyTimerServiceTests : IDisposable
         Assert.Equal(saved.Id, ledgerEntry.RefId);
     }
 
+    [Theory]
+    [InlineData(0, 0, 1, 1)]
+    [InlineData(45, 10, 45, 10)]
+    [InlineData(999, 999, 180, 60)]
+    public void StartCustomFocus_ClampsDurationsAndRaisesFocusStarted(
+        int inputFocus,
+        int inputBreak,
+        int expectedFocus,
+        int expectedBreak)
+    {
+        StudyTechnique? fired = null;
+        _service.FocusStarted += (_, t) => fired = t;
+
+        _service.StartCustomFocus(inputFocus, inputBreak);
+
+        Assert.NotNull(fired);
+        Assert.Equal([true], _focusModeCalls);
+
+        StudyTimerSnapshot snap = _service.GetSnapshot();
+        Assert.Equal(StudyPhase.Focus, snap.Phase);
+        Assert.Equal(expectedFocus, snap.PlannedFocusMinutes);
+        Assert.Equal(expectedBreak, snap.PlannedBreakMinutes);
+        Assert.False(snap.IsCountUp);
+    }
+
+    [Fact]
+    public void GetWeeklyFocusStats_ComputesLast7DaysMinutesAndConsecutiveStreak()
+    {
+        var now = new DateTimeOffset(2026, 12, 31, 18, 0, 0, TimeSpan.FromHours(7));
+
+        void AddSession(string id, int daysAgo, int minutes) =>
+            _sessions.Insert(new StudySessionRecord(
+                id,
+                StudyTechnique.Pomodoro,
+                minutes,
+                minutes,
+                minutes / 5,
+                now.AddDays(-daysAgo),
+                now.AddDays(-daysAgo).AddMinutes(minutes)));
+
+        // Outside 7-day window (7 days ago = day 8 including today)
+        AddSession("old", 7, 100);
+        // Inside 7-day window, gap at daysAgo=3
+        AddSession("d6", 6, 20);
+        AddSession("d2", 2, 25);
+        AddSession("d1", 1, 30);
+        AddSession("d0", 0, 40);
+
+        (int last7DaysMinutes, int studyStreakDays) = _sessions.GetWeeklyFocusStats(now);
+        Assert.Equal(115, last7DaysMinutes); // 20 + 25 + 30 + 40
+        Assert.Equal(3, studyStreakDays); // d0, d1, d2
+
+        // If queried with no session today (now = tomorrow morning), streak stays 3 from yesterday.
+        (int tomorrowMinutes, int tomorrowStreak) = _sessions.GetWeeklyFocusStats(now.AddDays(1));
+        Assert.Equal(95, tomorrowMinutes); // d2(25) + d1(30) + d0(40)
+        Assert.Equal(3, tomorrowStreak);
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

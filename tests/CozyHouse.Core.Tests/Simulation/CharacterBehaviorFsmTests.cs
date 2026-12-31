@@ -460,4 +460,119 @@ public class CharacterBehaviorFsmTests
         Assert.InRange(intValue, 0, 3);
         Assert.InRange(floatValue, 0f, 1f);
     }
+
+    [Theory]
+    [InlineData(12, 0.10f, CharacterFsmState.Cook)]
+    [InlineData(12, 0.50f, CharacterFsmState.Eat)]
+    [InlineData(14, 0.95f, CharacterFsmState.Study)]
+    [InlineData(23, 0.20f, CharacterFsmState.Sleep)]
+    [InlineData(14, 0.55f, CharacterFsmState.TendGarden)]
+    public void AutonomousActivityStarted_FiresForAutonomousTransitions_AndBubblesThroughEngine(
+        int hour,
+        float roll,
+        CharacterFsmState expected)
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 31, hour, 0, 0, TimeSpan.Zero));
+        var engine = new HouseStateEngine(
+            clock,
+            new FixedRandom(0, roll),
+            RoomId.Living,
+            new CharacterState("starter", RoomId.Living, CharacterFsmState.Idle, 111f, clock.Now));
+
+        var fired = new List<CharacterFsmState>();
+        engine.AutonomousActivityStarted += (_, state) => fired.Add(state);
+
+        for (int i = 0; i < 80; i++)
+        {
+            engine.Tick(0.1f);
+        }
+
+        Assert.Equal([expected], fired);
+    }
+
+    [Fact]
+    public void AutonomousActivityStarted_DoesNotFireForCommandActivityOrFocusMode()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 31, 12, 0, 0, TimeSpan.Zero));
+        var fsm = new CharacterBehaviorFsm(
+            clock,
+            new FixedRandom(0, 0.1f),
+            new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Idle, 150f, clock.Now));
+
+        var fired = new List<CharacterFsmState>();
+        fsm.AutonomousActivityStarted += (_, state) => fired.Add(state);
+
+        fsm.CommandActivity(RoomId.Kitchen, CharacterFsmState.Cook);
+        for (int i = 0; i < 40; i++)
+        {
+            fsm.Update(0.1f);
+        }
+
+        Assert.Equal(CharacterFsmState.Cook, fsm.CurrentState);
+        Assert.Empty(fired);
+
+        fsm.SetFocusMode(true);
+        Assert.Empty(fired);
+    }
+
+    [Fact]
+    public void ActivityDuration_UsesCalmerTwelveToTwentyTwoSecondPacing()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 31, 23, 0, 0, TimeSpan.Zero));
+        var fsm = new CharacterBehaviorFsm(
+            clock,
+            new FixedRandom(0, 0.0f),
+            new CharacterState("starter", RoomId.Bedroom, CharacterFsmState.Idle, 240f, clock.Now));
+
+        // Transition into Sleep after ~3s idle + short walk.
+        for (int i = 0; i < 60; i++)
+        {
+            fsm.Update(0.1f);
+            if (fsm.CurrentState == CharacterFsmState.Sleep)
+            {
+                break;
+            }
+        }
+
+        Assert.Equal(CharacterFsmState.Sleep, fsm.CurrentState);
+
+        // Must remain in Sleep for at least 11.5s (ActivityMinSeconds = 12s).
+        for (int i = 0; i < 115; i++)
+        {
+            fsm.Update(0.1f);
+        }
+
+        Assert.Equal(CharacterFsmState.Sleep, fsm.CurrentState);
+    }
+
+    [Fact]
+    public void HandleCharacterClicked_SetsLastClickWasWhileSleepingAppropriately()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 31, 23, 30, 0, TimeSpan.Zero));
+        var engine = new HouseStateEngine(
+            clock,
+            new FixedRandom(0, 0.1f),
+            RoomId.Bedroom,
+            new CharacterState("starter", RoomId.Bedroom, CharacterFsmState.Sleep, 250f, clock.Now));
+
+        engine.HandleCharacterClicked();
+        Assert.True(engine.LastClickWasWhileSleeping);
+        Assert.Equal(CharacterFsmState.Talk, engine.CharacterState);
+
+        // Clicking an awake character sets LastClickWasWhileSleeping to false.
+        var awakeEngine = new HouseStateEngine(
+            clock,
+            new FixedRandom(0, 0.1f),
+            RoomId.Kitchen,
+            new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Cook, 120f, clock.Now));
+
+        awakeEngine.HandleCharacterClicked();
+        Assert.False(awakeEngine.LastClickWasWhileSleeping);
+        Assert.Equal(CharacterFsmState.Talk, awakeEngine.CharacterState);
+
+        // Clicking during FocusMode clears the sleepy flag.
+        engine.SetFocusMode(true);
+        engine.HandleCharacterClicked();
+        Assert.False(engine.LastClickWasWhileSleeping);
+    }
 }

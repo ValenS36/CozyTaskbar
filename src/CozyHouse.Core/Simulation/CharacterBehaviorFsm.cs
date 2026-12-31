@@ -22,8 +22,8 @@ public sealed class CharacterBehaviorFsm
     private const float PostFocusIdleSeconds = 3.0f;
     private const float IdleMinSeconds = 3.0f;
     private const float IdleMaxSeconds = 6.0f;
-    private const float ActivityMinSeconds = 5.0f;
-    private const float ActivityMaxSeconds = 9.0f;
+    private const float ActivityMinSeconds = 12.0f;
+    private const float ActivityMaxSeconds = 22.0f;
     private const float WalkMinSeconds = 6.0f;
     private const float WalkMaxSeconds = 10.0f;
 
@@ -44,6 +44,7 @@ public sealed class CharacterBehaviorFsm
     private float _preTalkTimer;
     private CharacterFsmState? _pendingActivityState;
     private ActivityPoseAnchor? _pendingActivityAnchor;
+    private bool _pendingActivityIsAutonomous;
     private bool _stopIdleOnArrival;
     private bool _avoidStudyOnNextTransition;
 
@@ -91,11 +92,14 @@ public sealed class CharacterBehaviorFsm
         }
     }
 
+    public event EventHandler<CharacterFsmState>? AutonomousActivityStarted;
+
     public RoomId CurrentRoom { get; private set; }
     public CharacterFsmState CurrentState { get; private set; }
     public float PosX { get; private set; }
     public bool FacingRight { get; private set; }
     public bool IsFocusMode { get; private set; }
+    public bool LastClickWasWhileSleeping { get; private set; }
 
     public void Update(float deltaSeconds)
     {
@@ -156,6 +160,7 @@ public sealed class CharacterBehaviorFsm
             _preTalkTimer = 0f;
             _pendingActivityState = null;
             _pendingActivityAnchor = null;
+            _pendingActivityIsAutonomous = false;
             _stopIdleOnArrival = false;
             _avoidStudyOnNextTransition = false;
             return;
@@ -180,11 +185,13 @@ public sealed class CharacterBehaviorFsm
     {
         if (IsFocusMode)
         {
+            LastClickWasWhileSleeping = false;
             return;
         }
 
         if (CurrentState != CharacterFsmState.Talk)
         {
+            LastClickWasWhileSleeping = CurrentState == CharacterFsmState.Sleep;
             _preTalkState = CurrentState;
             _preTalkTimer = _stateTimer;
             CurrentState = CharacterFsmState.Talk;
@@ -204,6 +211,7 @@ public sealed class CharacterBehaviorFsm
         _preTalkTimer = 0f;
         _pendingActivityState = null;
         _pendingActivityAnchor = null;
+        _pendingActivityIsAutonomous = false;
         _stopIdleOnArrival = false;
 
         ActivityPoseAnchor? anchor = ActivityAnchors.TryGetAnchor(room, activity);
@@ -257,6 +265,7 @@ public sealed class CharacterBehaviorFsm
         _preTalkTimer = 0f;
         _pendingActivityState = null;
         _pendingActivityAnchor = null;
+        _pendingActivityIsAutonomous = false;
 
         if (CurrentRoom != room)
         {
@@ -319,14 +328,21 @@ public sealed class CharacterBehaviorFsm
             PosX = Math.Clamp(_targetX, MinFloorX, MaxFloorX);
             if (_pendingActivityState is { } pendingState && _pendingActivityAnchor is { } pendingAnchor)
             {
+                bool isAutonomous = _pendingActivityIsAutonomous;
                 _pendingActivityState = null;
                 _pendingActivityAnchor = null;
+                _pendingActivityIsAutonomous = false;
                 _stopIdleOnArrival = false;
                 CurrentState = pendingState;
                 PosX = pendingAnchor.PosX;
                 FacingRight = pendingAnchor.FacingRight;
                 _targetX = pendingAnchor.PosX;
                 _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
+                if (isAutonomous)
+                {
+                    RaiseAutonomousActivityStartedIfEligible(pendingState);
+                }
+
                 return true;
             }
 
@@ -367,6 +383,7 @@ public sealed class CharacterBehaviorFsm
         CurrentRoom = nextRoom;
         _pendingActivityState = null;
         _pendingActivityAnchor = null;
+        _pendingActivityIsAutonomous = false;
         _stopIdleOnArrival = false;
 
         if (nextState == CharacterFsmState.Walk)
@@ -398,6 +415,7 @@ public sealed class CharacterBehaviorFsm
                     FacingRight = _targetX >= PosX;
                     _pendingActivityState = nextState;
                     _pendingActivityAnchor = target;
+                    _pendingActivityIsAutonomous = true;
                     _stateTimer = Math.Max(WalkMinSeconds, Math.Abs(_targetX - PosX) / WalkSpeedPxPerSecond + 1f);
                 }
                 else
@@ -407,6 +425,7 @@ public sealed class CharacterBehaviorFsm
                     FacingRight = target.FacingRight;
                     _targetX = target.PosX;
                     _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
+                    RaiseAutonomousActivityStartedIfEligible(nextState);
                 }
             }
             else
@@ -414,7 +433,20 @@ public sealed class CharacterBehaviorFsm
                 CurrentState = nextState;
                 _targetX = PosX;
                 _stateTimer = NextDuration(ActivityMinSeconds, ActivityMaxSeconds);
+                RaiseAutonomousActivityStartedIfEligible(nextState);
             }
+        }
+    }
+
+    private void RaiseAutonomousActivityStartedIfEligible(CharacterFsmState state)
+    {
+        if (state is CharacterFsmState.Cook
+            or CharacterFsmState.Eat
+            or CharacterFsmState.Study
+            or CharacterFsmState.Sleep
+            or CharacterFsmState.TendGarden)
+        {
+            AutonomousActivityStarted?.Invoke(this, state);
         }
     }
 

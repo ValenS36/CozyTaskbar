@@ -59,6 +59,50 @@ public sealed class ShopAndDecorService(
         return new DecorOperationResult(true, null);
     }
 
+    public DecorOperationResult SellItem(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return new DecorOperationResult(false, "Item katalog tidak ditemukan.");
+        }
+
+        using var connection = _database.OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        ShopItem? item = _decorRepo.GetCatalogItem(connection, transaction, itemId);
+        if (item is null)
+        {
+            return new DecorOperationResult(false, "Item katalog tidak ditemukan.");
+        }
+
+        int owned = _decorRepo.GetInventoryQuantity(connection, transaction, item.ItemId);
+        if (owned <= 0)
+        {
+            return new DecorOperationResult(false, "Item belum dimiliki.");
+        }
+
+        int placed = _decorRepo.CountPlacedCopies(connection, transaction, item.ItemId);
+        if (owned <= placed)
+        {
+            return new DecorOperationResult(false, "Semua salinan item sedang terpasang. Lepas dari slot terlebih dahulu.");
+        }
+
+        int refund = Math.Max(1, item.PriceCoins / 2);
+        DateTimeOffset now = _clock.Now;
+
+        _decorRepo.DecrementInventoryItem(connection, transaction, item.ItemId, 1);
+        _coinLedger.AddEntry(
+            connection,
+            transaction,
+            refund,
+            CoinLedgerRepository.ReasonShopRefund,
+            item.ItemId,
+            now);
+
+        transaction.Commit();
+        return new DecorOperationResult(true, null);
+    }
+
     public DecorOperationResult PlaceItem(RoomId roomId, string slotId, string itemId)
     {
         if (!Enum.IsDefined(roomId))

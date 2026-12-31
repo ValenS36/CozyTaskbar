@@ -22,7 +22,19 @@ public sealed class DecorRepository(HouseDatabase database)
         new("table_ceramic_mug", "Mug Keramik", "kitchen,bedroom", DecorLayer.Tabletop, 20, "table_ceramic_mug", false),
         new("table_candle_jar", "Lilin Aroma", "all", DecorLayer.Tabletop, 25, "table_candle_jar", false),
         new("table_mini_succulent", "Sukulen Mini", "all", DecorLayer.Tabletop, 30, "table_mini_succulent", false),
-        new("table_tea_set", "Set Teko Teh", "kitchen,living", DecorLayer.Tabletop, 60, "table_tea_set", false)
+        new("table_tea_set", "Set Teko Teh", "kitchen,living", DecorLayer.Tabletop, 60, "table_tea_set", false),
+        new("wall_botanical_frame", "Bingkai Botani", "living,bedroom", DecorLayer.Wall, 65, "wall_botanical_frame", false),
+        new("wall_vintage_clock", "Jam Dinding Kayu", "kitchen,living", DecorLayer.Wall, 75, "wall_vintage_clock", false),
+        new("wall_hanging_ivy", "Tanaman Gantung", "all", DecorLayer.Wall, 55, "wall_hanging_ivy", false),
+        new("wall_fairy_wreath", "Karangan Bunga", "bedroom,garden", DecorLayer.Wall, 80, "wall_fairy_wreath", false),
+        new("floor_books_stack", "Tumpukan Buku", "bedroom,living", DecorLayer.Floor, 55, "floor_books_stack", false),
+        new("floor_cat_bed", "Bantal Kucing", "living,bedroom", DecorLayer.Floor, 90, "floor_cat_bed", false),
+        new("floor_standing_lamp", "Lampu Berdiri", "living,bedroom", DecorLayer.Floor, 110, "floor_standing_lamp", false),
+        new("floor_wood_planter", "Bak Tanaman Kayu", "garden,kitchen", DecorLayer.Floor, 85, "floor_wood_planter", false),
+        new("table_music_box", "Kotak Musik", "bedroom,living", DecorLayer.Tabletop, 95, "table_music_box", false),
+        new("table_coffee_press", "French Press Kopi", "kitchen", DecorLayer.Tabletop, 65, "table_coffee_press", false),
+        new("table_snow_globe", "Bola Salju Mini", "all", DecorLayer.Tabletop, 70, "table_snow_globe", false),
+        new("table_desk_lamp", "Lampu Meja Kuningan", "bedroom,living", DecorLayer.Tabletop, 85, "table_desk_lamp", false)
     ];
 
     private readonly HouseDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
@@ -272,6 +284,66 @@ public sealed class DecorRepository(HouseDatabase database)
         return result is null or DBNull
             ? 0
             : Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    internal int CountPlacedCopies(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string itemId)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentException.ThrowIfNullOrWhiteSpace(itemId);
+
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+            SELECT COUNT(*)
+            FROM placed_items
+            WHERE item_id = $itemId;
+            """;
+        cmd.Parameters.AddWithValue("$itemId", itemId);
+
+        object? result = cmd.ExecuteScalar();
+        return result is null or DBNull
+            ? 0
+            : Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    internal void DecrementInventoryItem(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string itemId,
+        int quantityDelta)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentException.ThrowIfNullOrWhiteSpace(itemId);
+        if (quantityDelta <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(quantityDelta), quantityDelta, "Quantity delta must be positive.");
+        }
+
+        int current = GetInventoryQuantity(connection, transaction, itemId);
+        int updated = current - quantityDelta;
+
+        using var cmd = connection.CreateCommand();
+        cmd.Transaction = transaction;
+        if (updated <= 0)
+        {
+            cmd.CommandText = "DELETE FROM inventory_items WHERE item_id = $itemId;";
+            cmd.Parameters.AddWithValue("$itemId", itemId);
+        }
+        else
+        {
+            cmd.CommandText = """
+                UPDATE inventory_items
+                SET quantity = $quantity
+                WHERE item_id = $itemId;
+                """;
+            cmd.Parameters.AddWithValue("$itemId", itemId);
+            cmd.Parameters.AddWithValue("$quantity", updated);
+        }
+
+        cmd.ExecuteNonQuery();
     }
 
     internal int CountPlacedCopiesExcludingSlot(

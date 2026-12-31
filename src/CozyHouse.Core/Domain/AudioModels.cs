@@ -166,7 +166,11 @@ public sealed record AudioSettings(
     string TtsLanguageCode,
     string TtsStyle,
     string CustomTtsEndpointUrl,
-    int MaxTtsChars)
+    int MaxTtsChars,
+    string AmbientMode = AudioSettings.DefaultAmbientMode,
+    double AmbientVolume = AudioSettings.DefaultAmbientVolume,
+    double SfxVolume = AudioSettings.DefaultSfxVolume,
+    bool AutonomousActivityVoiceEnabled = AudioSettings.DefaultAutonomousActivityVoiceEnabled)
 {
     public const string DefaultGeminiTtsModel = "gemini-3.8-flash-lite-tts";
     public const string DefaultGeminiVoice = "Kore";
@@ -176,6 +180,26 @@ public sealed record AudioSettings(
     public const int MinMaxTtsChars = 40;
     public const int MaxMaxTtsChars = 500;
     public const int DefaultMaxTtsChars = 220;
+    public const string DefaultAmbientMode = "off";
+    public const double DefaultAmbientVolume = 0.35;
+    public const double DefaultSfxVolume = 0.60;
+    public const bool DefaultAutonomousActivityVoiceEnabled = true;
+
+    public static IReadOnlyList<string> AllowedAmbientModes { get; } =
+        Array.AsReadOnly(["off", "rain", "fireplace"]);
+
+    public static string NormalizeAmbientMode(string? mode)
+    {
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            return DefaultAmbientMode;
+        }
+
+        string normalized = mode.Trim().ToLowerInvariant();
+        return normalized is "off" or "rain" or "fireplace"
+            ? normalized
+            : DefaultAmbientMode;
+    }
 
     public static AudioSettings CreateDefault() => new(
         SoundEnabled: true,
@@ -189,7 +213,11 @@ public sealed record AudioSettings(
         TtsLanguageCode: DefaultLanguageCode,
         TtsStyle: DefaultTtsStyle,
         CustomTtsEndpointUrl: string.Empty,
-        MaxTtsChars: DefaultMaxTtsChars);
+        MaxTtsChars: DefaultMaxTtsChars,
+        AmbientMode: DefaultAmbientMode,
+        AmbientVolume: DefaultAmbientVolume,
+        SfxVolume: DefaultSfxVolume,
+        AutonomousActivityVoiceEnabled: DefaultAutonomousActivityVoiceEnabled);
 }
 
 /// <summary>

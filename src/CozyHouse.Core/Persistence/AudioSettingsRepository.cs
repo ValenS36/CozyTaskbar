@@ -21,6 +21,10 @@ public sealed class AudioSettingsRepository(HouseDatabase database)
     private const string KeyTtsStyle = "audio_tts_style";
     private const string KeyCustomTtsEndpoint = "audio_custom_tts_endpoint";
     private const string KeyMaxTtsChars = "audio_max_tts_chars";
+    private const string KeyAmbientMode = "audio_ambient_mode";
+    private const string KeyAmbientVolume = "audio_ambient_volume";
+    private const string KeySfxVolume = "audio_sfx_volume";
+    private const string KeyAutonomousActivityVoice = "audio_autonomous_voice";
 
     private readonly HouseDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
 
@@ -47,7 +51,11 @@ public sealed class AudioSettingsRepository(HouseDatabase database)
                     'audio_tts_language_code',
                     'audio_tts_style',
                     'audio_custom_tts_endpoint',
-                    'audio_max_tts_chars'
+                    'audio_max_tts_chars',
+                    'audio_ambient_mode',
+                    'audio_ambient_volume',
+                    'audio_sfx_volume',
+                    'audio_autonomous_voice'
                 );
                 """;
             using SqliteDataReader reader = cmd.ExecuteReader();
@@ -101,6 +109,15 @@ public sealed class AudioSettingsRepository(HouseDatabase database)
             AudioSettings.MaxMaxTtsChars,
             defaults.MaxTtsChars);
 
+        string ambientMode = AudioSettings.NormalizeAmbientMode(
+            values.TryGetValue(KeyAmbientMode, out string? rawAmbientMode) ? rawAmbientMode : defaults.AmbientMode);
+        double ambientVolume = ReadClampedDouble(values, KeyAmbientVolume, 0.0, 1.0, defaults.AmbientVolume);
+        double sfxVolume = ReadClampedDouble(values, KeySfxVolume, 0.0, 1.0, defaults.SfxVolume);
+        bool autonomousActivityVoiceEnabled = ReadBool(
+            values,
+            KeyAutonomousActivityVoice,
+            defaults.AutonomousActivityVoiceEnabled);
+
         return new AudioSettings(
             SoundEnabled: soundEnabled,
             Volume: volume,
@@ -113,7 +130,11 @@ public sealed class AudioSettingsRepository(HouseDatabase database)
             TtsLanguageCode: ttsLanguageCode,
             TtsStyle: ttsStyle,
             CustomTtsEndpointUrl: customEndpoint,
-            MaxTtsChars: maxTtsChars);
+            MaxTtsChars: maxTtsChars,
+            AmbientMode: ambientMode,
+            AmbientVolume: ambientVolume,
+            SfxVolume: sfxVolume,
+            AutonomousActivityVoiceEnabled: autonomousActivityVoiceEnabled);
     }
 
     public void Save(AudioSettings settings)
@@ -156,6 +177,13 @@ public sealed class AudioSettingsRepository(HouseDatabase database)
             settings.MaxTtsChars,
             AudioSettings.MinMaxTtsChars,
             AudioSettings.MaxMaxTtsChars);
+        string ambientMode = AudioSettings.NormalizeAmbientMode(settings.AmbientMode);
+        double ambientVolume = double.IsFinite(settings.AmbientVolume)
+            ? Math.Clamp(settings.AmbientVolume, 0.0, 1.0)
+            : defaults.AmbientVolume;
+        double sfxVolume = double.IsFinite(settings.SfxVolume)
+            ? Math.Clamp(settings.SfxVolume, 0.0, 1.0)
+            : defaults.SfxVolume;
 
         using SqliteConnection connection = _database.OpenConnection();
         using SqliteTransaction transaction = connection.BeginTransaction();
@@ -178,6 +206,10 @@ public sealed class AudioSettingsRepository(HouseDatabase database)
         WriteSetting(cmd, keyParam, valueParam, KeyTtsStyle, ttsStyle);
         WriteSetting(cmd, keyParam, valueParam, KeyCustomTtsEndpoint, customEndpoint);
         WriteSetting(cmd, keyParam, valueParam, KeyMaxTtsChars, maxTtsChars.ToString(CultureInfo.InvariantCulture));
+        WriteSetting(cmd, keyParam, valueParam, KeyAmbientMode, ambientMode);
+        WriteSetting(cmd, keyParam, valueParam, KeyAmbientVolume, ambientVolume.ToString("R", CultureInfo.InvariantCulture));
+        WriteSetting(cmd, keyParam, valueParam, KeySfxVolume, sfxVolume.ToString("R", CultureInfo.InvariantCulture));
+        WriteSetting(cmd, keyParam, valueParam, KeyAutonomousActivityVoice, settings.AutonomousActivityVoiceEnabled ? "true" : "false");
 
         transaction.Commit();
     }
