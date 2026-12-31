@@ -655,6 +655,68 @@ public sealed class AiClientServiceTests
         }
     }
 
+    [Fact]
+    public async Task SendChatAsync_WhenSuccessResponseExceeds4Mb_FailsCleanly()
+    {
+        var handler = new FakeHttpMessageHandler((_, _) =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new OversizedResponseContent(AiClientService.MaxResponseBytes + 1024)
+            });
+        using var httpClient = new HttpClient(handler);
+        var service = new AiClientService(httpClient, new InMemorySecretStore(TestApiKey));
+        var settings = AiSettings.CreateDefault() with { ModelName = "gpt-4o-mini" };
+        var context = new AiHouseContext(FixedNow, RoomId.Living, CharacterFsmState.Idle, settings);
+
+        AiResult<string> result = await service.SendChatAsync(context, [], "Halo");
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("4 MB", result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SendChatAsync_WhenErrorResponseExceeds256Kb_TruncatesAndRedactsKey()
+    {
+        string body = $"Unauthorized {TestApiKey} " + new string('E', 300 * 1024);
+        var handler = new FakeHttpMessageHandler((_, _) =>
+            new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "text/plain")
+            });
+        using var httpClient = new HttpClient(handler);
+        var service = new AiClientService(httpClient, new InMemorySecretStore(TestApiKey));
+        var settings = AiSettings.CreateDefault() with { ModelName = "gpt-4o-mini" };
+        var context = new AiHouseContext(FixedNow, RoomId.Living, CharacterFsmState.Idle, settings);
+
+        AiResult<string> result = await service.SendChatAsync(context, [], "Halo");
+
+        Assert.False(result.IsSuccess);
+        Assert.DoesNotContain(TestApiKey, result.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[REDACTED]", result.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    private sealed class OversizedResponseContent(int totalBytes) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            byte[] chunk = new byte[64 * 1024];
+            Array.Fill(chunk, (byte)'x');
+            int remaining = totalBytes;
+            while (remaining > 0)
+            {
+                int toWrite = Math.Min(chunk.Length, remaining);
+                await stream.WriteAsync(chunk.AsMemory(0, toWrite));
+                remaining -= toWrite;
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     private static List<ChatMessageRecord> BuildHistory(int count)
     {
         var list = new List<ChatMessageRecord>(count);

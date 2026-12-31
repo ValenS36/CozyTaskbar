@@ -107,6 +107,21 @@ public sealed class StudyTimerService(
     public void StartBreak(int? overrideMinutes = null)
     {
         bool wasInFocusOrPaused = _phase is StudyPhase.Focus or StudyPhase.Paused;
+        bool focusModeAlreadyCleared = false;
+        DateTimeOffset now = _clock.Now;
+
+        if (wasInFocusOrPaused)
+        {
+            TimeSpan elapsed = _phase == StudyPhase.Focus
+                ? _accumulatedBeforePause + SafeDelta(now.ToUniversalTime(), _segmentStartUtc)
+                : _accumulatedBeforePause;
+
+            if (elapsed >= TimeSpan.FromMinutes(1))
+            {
+                CompleteAndPersistFocus(now, elapsed);
+                focusModeAlreadyCleared = true;
+            }
+        }
 
         int breakMinutes = overrideMinutes.HasValue
             ? Math.Max(1, overrideMinutes.Value)
@@ -117,13 +132,13 @@ public sealed class StudyTimerService(
                     : Math.Max(1, _preset.BreakMinutes);
 
         _plannedBreakMinutes = breakMinutes;
-        _segmentStartUtc = _clock.Now.ToUniversalTime();
+        _segmentStartUtc = now.ToUniversalTime();
         _accumulatedBeforePause = TimeSpan.Zero;
         _lastCompletedElapsed = TimeSpan.Zero;
         _lastCompletedWasBreak = false;
         _phase = StudyPhase.Break;
 
-        if (wasInFocusOrPaused)
+        if (wasInFocusOrPaused && !focusModeAlreadyCleared)
         {
             _setCharacterFocusMode(false);
         }

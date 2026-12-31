@@ -154,6 +154,20 @@ public sealed class NotesServiceTests : IDisposable
     }
 
     [Fact]
+    public void CreateAndSaveNote_WriteAtomicallyWithoutLeavingTmpFiles()
+    {
+        var created = _service.CreateNote("Atomic Test", "Umum", [], "v1");
+        Assert.Empty(Directory.GetFiles(_notesDir, "*.tmp"));
+        Assert.Equal("v1", _service.ReadContent(created.Id));
+
+        _clock.Now = _clock.Now.AddMinutes(5);
+        _service.SaveNote(created.Id, "Atomic Test", "Umum", ["ok"], "v2-updated-atomically");
+        Assert.Empty(Directory.GetFiles(_notesDir, "*.tmp"));
+        Assert.Equal("v2-updated-atomically", _service.ReadContent(created.Id));
+        Assert.Equal(_clock.Now.UtcDateTime, File.GetLastWriteTimeUtc(created.FilePath));
+    }
+
+    [Fact]
     public void Search_FiltersByTitleFolderAndTagCaseInsensitively_AndListFoldersIsDistinctSorted()
     {
         var n1 = _service.CreateNote("Belajar SQLite", "Kuliah", ["Database", "CSharp"], "isi 1");

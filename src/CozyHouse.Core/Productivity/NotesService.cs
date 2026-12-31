@@ -295,8 +295,27 @@ public sealed class NotesService
 
     private static void WriteFileWithTimestamp(string fullPath, string content, DateTimeOffset timestamp)
     {
-        File.WriteAllText(fullPath, content, Utf8NoBom);
-        File.SetLastWriteTimeUtc(fullPath, timestamp.UtcDateTime);
+        string? parentDir = Path.GetDirectoryName(fullPath);
+        string tempPath = string.IsNullOrWhiteSpace(parentDir)
+            ? $"{fullPath}.{Guid.NewGuid():N}.tmp"
+            : Path.Combine(parentDir, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+
+        bool moved = false;
+        try
+        {
+            File.WriteAllText(tempPath, content, Utf8NoBom);
+            File.SetLastWriteTimeUtc(tempPath, timestamp.UtcDateTime);
+            File.Move(tempPath, fullPath, overwrite: true);
+            moved = true;
+            File.SetLastWriteTimeUtc(fullPath, timestamp.UtcDateTime);
+        }
+        finally
+        {
+            if (!moved)
+            {
+                TryDeleteFile(tempPath);
+            }
+        }
     }
 
     private static void TryDeleteFile(string fullPath)
@@ -308,9 +327,9 @@ public sealed class NotesService
                 File.Delete(fullPath);
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best-effort cleanup when indexing fails.
+            // Best-effort cleanup when writing or indexing fails.
         }
     }
 

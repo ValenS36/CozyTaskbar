@@ -133,14 +133,22 @@ public sealed record CharacterVoiceDef(
     string LanguageCode,
     string GeminiVoice,
     string GeminiStyle,
-    IReadOnlyDictionary<string, IReadOnlyList<string>> Clips)
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Clips,
+    IReadOnlyDictionary<string, string>? Subtitles = null)
 {
+    public static IReadOnlyDictionary<string, string> EmptySubtitles { get; } =
+        new ReadOnlyDictionary<string, string>(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+
+    public IReadOnlyDictionary<string, string>? Subtitles { get; init; } = Subtitles ?? EmptySubtitles;
+
     public static CharacterVoiceDef Empty { get; } = new(
         LanguageCode: string.Empty,
         GeminiVoice: string.Empty,
         GeminiStyle: string.Empty,
         Clips: new ReadOnlyDictionary<string, IReadOnlyList<string>>(
-            new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)));
+            new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)),
+        Subtitles: EmptySubtitles);
 }
 
 /// <summary>

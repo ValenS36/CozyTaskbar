@@ -14,6 +14,8 @@ namespace CozyHouse.Core.Ai;
 public sealed class AiClientService(HttpClient httpClient, ISecretStore secretStore)
 {
     public const int MaxContextMessages = 12;
+    public const int MaxResponseBytes = 4 * 1024 * 1024;
+    public const int MaxErrorResponseBytes = 256 * 1024;
 
     private const string DefaultTaskCategory = "Umum";
     private const int DefaultSuggestedCoins = 20;
@@ -366,6 +368,10 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
                 ? ParseGeminiResponse(responseBody, rawApiKey)
                 : ParseOpenAiResponse(responseBody, rawApiKey);
         }
+        catch (InvalidOperationException ex)
+        {
+            return Fail<string>(ex.Message, rawApiKey);
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return Fail<string>("Permintaan ke AI dibatalkan.", rawApiKey);
@@ -646,11 +652,52 @@ public sealed class AiClientService(HttpClient httpClient, ISecretStore secretSt
         HttpResponseMessage response,
         CancellationToken ct)
     {
+        bool truncateOnLimit = !response.IsSuccessStatusCode;
+        int maxBytes = truncateOnLimit ? MaxErrorResponseBytes : MaxResponseBytes;
+
+        if (!truncateOnLimit &&
+            response.Content.Headers.ContentLength is long contentLength &&
+            contentLength > maxBytes)
+        {
+            throw new InvalidOperationException(
+                $"Ukuran respons dari layanan AI melebihi batas aman ({maxBytes / (1024 * 1024)} MB).");
+        }
+
         try
         {
-            return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            byte[] buffer = new byte[16 * 1024];
+            int totalRead = 0;
+
+            while (true)
+            {
+                int remaining = truncateOnLimit ? maxBytes - totalRead : buffer.Length;
+                if (remaining <= 0)
+                {
+                    break;
+                }
+
+                int toRead = Math.Min(buffer.Length, remaining);
+                int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+                if (!truncateOnLimit && totalRead > maxBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"Ukuran respons dari layanan AI melebihi batas aman ({maxBytes / (1024 * 1024)} MB).");
+                }
+
+                ms.Write(buffer, 0, read);
+            }
+
+            return Encoding.UTF8.GetString(ms.ToArray());
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
         {
             return string.Empty;
         }

@@ -18,6 +18,7 @@ public static partial class CharacterPackValidator
 
     private const int SupportedSchemaVersion = 1;
     private const int MaxManifestBytes = 256 * 1024;
+    private const int MaxSubtitleLength = 120;
     private const long MaxAudioClipBytes = 5L * 1024 * 1024;
     private const int MinAudioClipBytes = 12;
     private const int PngHeaderLength = 24;
@@ -957,11 +958,51 @@ public static partial class CharacterPackValidator
             frozenResolved[cueKey] = files.AsReadOnly();
         }
 
+        var frozenSubtitles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (dto?.Subtitles is not null)
+        {
+            foreach ((string rawKey, JsonElement element) in dto.Subtitles)
+            {
+                string key = rawKey?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (string.IsNullOrEmpty(key))
+                {
+                    continue;
+                }
+
+                if (element.ValueKind != JsonValueKind.String)
+                {
+                    warnings.Add($"Entri voice.subtitles '{key}' bukan string; dilewati.");
+                    continue;
+                }
+
+                string trimmed = (element.GetString() ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(trimmed))
+                {
+                    continue;
+                }
+
+                if (trimmed.Length > MaxSubtitleLength)
+                {
+                    int cut = MaxSubtitleLength;
+                    if (char.IsHighSurrogate(trimmed[cut - 1]))
+                    {
+                        cut--;
+                    }
+
+                    trimmed = trimmed[..cut].TrimEnd();
+                    warnings.Add($"Subtitle '{key}' melebihi {MaxSubtitleLength} karakter dan dipotong otomatis.");
+                }
+
+                frozenSubtitles[key] = trimmed;
+            }
+        }
+
         voiceConfig = new CharacterVoiceDef(
             LanguageCode: languageCode,
             GeminiVoice: geminiVoice,
             GeminiStyle: geminiStyle,
-            Clips: manifestClips);
+            Clips: manifestClips,
+            Subtitles: new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(frozenSubtitles));
         resolvedVoiceFiles = frozenResolved;
         return true;
     }
@@ -1024,6 +1065,9 @@ public static partial class CharacterPackValidator
 
         [JsonPropertyName("clips")]
         public Dictionary<string, JsonElement>? Clips { get; set; }
+
+        [JsonPropertyName("subtitles")]
+        public Dictionary<string, JsonElement>? Subtitles { get; set; }
     }
 
     private sealed class CharacterPersonaDto

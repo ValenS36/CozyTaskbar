@@ -436,6 +436,346 @@ public sealed class AudioAndTtsTests : IDisposable
         Assert.Equal(StudyTechnique.DeepWork, fired);
     }
 
+    [Theory]
+    [InlineData(null, "custom")]
+    [InlineData("", "custom")]
+    [InlineData("   ", "custom")]
+    [InlineData("../../../", "custom")]
+    [InlineData("!!!???", "custom")]
+    [InlineData("voice_ja-JP_01", "voice_ja-JP_01")]
+    [InlineData("../../evil/id:1", "evilid1")]
+    public void TtsClientService_SanitizeVoiceIdForFileName_AppliesAllowlistAndFallback(string? raw, string expected)
+    {
+        Assert.Equal(expected, TtsClientService.SanitizeVoiceIdForFileName(raw));
+    }
+
+    [Fact]
+    public void TtsClientService_SanitizeVoiceIdForFileName_TruncatesTo64Chars()
+    {
+        string longId = new('a', 100);
+        string sanitized = TtsClientService.SanitizeVoiceIdForFileName(longId);
+        Assert.Equal(64, sanitized.Length);
+        Assert.Equal(new string('a', 64), sanitized);
+    }
+
+    [Fact]
+    public async Task TtsClientService_CreateDesignedVoiceAsync_SanitizesMaliciousVoiceId()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            string json = JsonSerializer.Serialize(new
+            {
+                id = "../evil/voice@99",
+                display_name = "Test"
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var service = new TtsClientService(http, new InMemorySecretStore("AIzaVoiceKey"));
+
+        AiResult<DesignedVoiceResult> result = await service.CreateDesignedVoiceAsync(
+            "https://generativelanguage.googleapis.com",
+            "gemini-3.8-flash-lite-tts",
+            "Test",
+            "female",
+            "ja-JP",
+            "Warm voice");
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal("evilvoice99", result.Value!.VoiceId);
+    }
+
+    [Fact]
+    public async Task TtsClientService_SynthesizeCustomHttp_NeverSendsPrimaryLlmKey()
+    {
+        const string llmKey = "AIzaPrimaryLlmSecretKey";
+        const string customTtsKey = "custom-tts-token-42";
+        byte[] wav = CreateMinimalWavBytes();
+
+        string? capturedAuth = null;
+        var handler = new StubHttpMessageHandler((req, _) =>
+        {
+            capturedAuth = req.Headers.Authorization?.ToString();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(wav)
+                {
+                    Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav") }
+                }
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        AudioSettings audio = AudioSettings.CreateDefault() with
+        {
+            TtsProvider = TtsProviderKind.CustomHttp,
+            CustomTtsEndpointUrl = "http://127.0.0.1:50021/synthesize"
+        };
+        AiSettings ai = AiSettings.CreateDefault();
+
+        // No custom TTS secret store -> must NOT send primary LLM key.
+        var serviceNoCustom = new TtsClientService(http, new InMemorySecretStore(llmKey));
+        string cacheDir1 = Path.Combine(_tempRoot, "custom_no_key");
+        AiResult<string> res1 = await serviceNoCustom.SynthesizeToCacheFileAsync(audio, ai, "テスト1", cacheDir1);
+        Assert.True(res1.IsSuccess, res1.ErrorMessage);
+        Assert.Null(capturedAuth);
+
+        // With dedicated custom TTS secret store -> sends ONLY custom TTS key.
+        var serviceWithCustom = new TtsClientService(
+            http,
+            new InMemorySecretStore(llmKey),
+            new InMemorySecretStore(customTtsKey));
+        string cacheDir2 = Path.Combine(_tempRoot, "custom_with_key");
+        AiResult<string> res2 = await serviceWithCustom.SynthesizeToCacheFileAsync(audio, ai, "テスト2", cacheDir2);
+        Assert.True(res2.IsSuccess, res2.ErrorMessage);
+        Assert.Equal($"Bearer {customTtsKey}", capturedAuth);
+    }
+
+    [Fact]
+    public async Task TtsClientService_PrunesBothTtsAndVoicePreviewFiles()
+    {
+        string cacheDir = Path.Combine(_tempRoot, "prune_cache");
+        Directory.CreateDirectory(cacheDir);
+        byte[] wav = CreateMinimalWavBytes();
+
+        DateTime baseTime = DateTime.UtcNow.AddMinutes(-60);
+        for (int i = 0; i < 15; i++)
+        {
+            string ttsFile = Path.Combine(cacheDir, $"tts_old_{i:D2}.wav");
+            File.WriteAllBytes(ttsFile, wav);
+            File.SetLastWriteTimeUtc(ttsFile, baseTime.AddSeconds(i));
+
+            string previewFile = Path.Combine(cacheDir, $"voice_preview_old_{i:D2}.wav");
+            File.WriteAllBytes(previewFile, wav);
+            File.SetLastWriteTimeUtc(previewFile, baseTime.AddSeconds(i + 0.5));
+        }
+
+        // Total pre-existing cache files = 30. Adding 1 more = 31 -> pruned to 25.
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            string json = JsonSerializer.Serialize(new
+            {
+                steps = new[]
+                {
+                    new
+                    {
+                        type = "model_output",
+                        content = new[]
+                        {
+                            new { type = "audio", mime_type = "audio/wav", data = Convert.ToBase64String(wav) }
+                        }
+                    }
+                }
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var service = new TtsClientService(http, new InMemorySecretStore("AIzaPruneKey"));
+        AiResult<string> result = await service.SynthesizeToCacheFileAsync(
+            AudioSettings.CreateDefault(),
+            AiSettings.CreateDefault() with { Provider = AiProviderKind.Gemini },
+            "ぷるーん",
+            cacheDir);
+
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        string[] remaining = Directory.GetFiles(cacheDir);
+        Assert.Equal(TtsClientService.MaxCacheFiles, remaining.Length);
+        // Oldest files (both tts_old_00 and voice_preview_old_00) must be deleted.
+        Assert.DoesNotContain(remaining, f => Path.GetFileName(f) == "tts_old_00.wav");
+        Assert.DoesNotContain(remaining, f => Path.GetFileName(f) == "voice_preview_old_00.wav");
+    }
+
+    [Fact]
+    public async Task TtsClientService_EnforcesGeminiResponseCapAndErrorTruncationAndRedaction()
+    {
+        const string fakeKey = "AIzaCase+Key/Test=99";
+        string escapedKey = Uri.EscapeDataString(fakeKey);
+
+        int mode = 0;
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            if (mode == 0)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new OversizedStreamContent(TtsClientService.MaxGeminiJsonResponseBytes + 1024)
+                });
+            }
+
+            string errorBody = $"Key {fakeKey.ToLowerInvariant()} and {escapedKey} rejected. " + new string('E', 300 * 1024);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent(errorBody, Encoding.UTF8, "text/plain")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var service = new TtsClientService(http, new InMemorySecretStore(fakeKey));
+        string cacheDir = Path.Combine(_tempRoot, "cap_cache");
+        AudioSettings audio = AudioSettings.CreateDefault();
+        AiSettings ai = AiSettings.CreateDefault() with { Provider = AiProviderKind.Gemini };
+
+        // Oversized Gemini JSON must fail cleanly.
+        AiResult<string> tooLarge = await service.SynthesizeToCacheFileAsync(audio, ai, "おおきい", cacheDir);
+        Assert.False(tooLarge.IsSuccess);
+        Assert.Contains("batas aman", tooLarge.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // Error body > 256 KB must truncate and redact case-insensitively and URL-escaped.
+        mode = 1;
+        AiResult<string> err = await service.SynthesizeToCacheFileAsync(audio, ai, "えらー", cacheDir);
+        Assert.False(err.IsSuccess);
+        Assert.DoesNotContain(fakeKey, err.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(escapedKey, err.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("[REDACTED]", err.ErrorMessage ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("audio/l16;rate=16000", 24000, 16000)]
+    [InlineData("audio/L16; codec=pcm; rate=48000", 24000, 48000)]
+    [InlineData("audio/pcm;rate=22050", 24000, 22050)]
+    [InlineData("audio/l16", 16000, 16000)]
+    [InlineData("audio/pcm", 0, 24000)]
+    public void TtsClientService_EnsureWavContainer_ParsesRateFromMimeType(string mimeType, int fallbackRate, int expectedRate)
+    {
+        byte[] pcm = new byte[64];
+        byte[] wav = TtsClientService.EnsureWavContainer(pcm, mimeType, fallbackRate);
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(wav, 0, 4));
+        Assert.Equal("WAVE", Encoding.ASCII.GetString(wav, 8, 4));
+        Assert.Equal(expectedRate, BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(24, 4)));
+        Assert.Equal(expectedRate * 2, BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(28, 4)));
+    }
+
+    [Fact]
+    public async Task TtsClientService_WriteFailure_CleansUpTmpFile()
+    {
+        byte[] wav = CreateMinimalWavBytes();
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            string json = JsonSerializer.Serialize(new
+            {
+                steps = new[]
+                {
+                    new
+                    {
+                        type = "model_output",
+                        content = new[]
+                        {
+                            new { type = "audio", mime_type = "audio/wav", data = Convert.ToBase64String(wav) }
+                        }
+                    }
+                }
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        using var http = new HttpClient(handler);
+        var service = new TtsClientService(http, new InMemorySecretStore("AIzaTmpCleanupKey"));
+        string cacheDir = Path.Combine(_tempRoot, "tmp_cleanup_cache");
+        Directory.CreateDirectory(cacheDir);
+
+        // First synthesize normally to learn the exact deterministic cache filename.
+        AudioSettings audio = AudioSettings.CreateDefault();
+        AiSettings ai = AiSettings.CreateDefault() with { Provider = AiProviderKind.Gemini };
+        AiResult<string> first = await service.SynthesizeToCacheFileAsync(audio, ai, "てんぽらり", cacheDir);
+        Assert.True(first.IsSuccess, first.ErrorMessage);
+        string targetPath = first.Value!;
+
+        // Replace target file with a directory so File.Move throws IOException/UnauthorizedAccessException.
+        File.Delete(targetPath);
+        Directory.CreateDirectory(targetPath);
+
+        AiResult<string> failed = await service.SynthesizeToCacheFileAsync(audio, ai, "てんぽらり", cacheDir);
+        Assert.False(failed.IsSuccess);
+        Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp"));
+    }
+
+    [Fact]
+    public void CharacterVoiceDef_DefaultSubtitlesIsEmpty_AndValidatorParsesAndTrimsSubtitles()
+    {
+        var legacy = new CharacterVoiceDef(
+            "ja-JP",
+            "Kore",
+            "warm",
+            new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase));
+        Assert.NotNull(legacy.Subtitles);
+        Assert.Empty(legacy.Subtitles);
+
+        string packDir = Path.Combine(_tempRoot, "subtitle-pack");
+        Directory.CreateDirectory(packDir);
+        WriteMinimalPng(Path.Combine(packDir, "idle.png"), 32, 32);
+
+        string longSubtitle = "  " + new string('あ', 150) + "  ";
+        var manifest = new
+        {
+            schema_version = 1,
+            id = "subtitle-pack",
+            frame_width = 32,
+            frame_height = 32,
+            voice = new
+            {
+                language_code = "ja-JP",
+                subtitles = new Dictionary<string, object>
+                {
+                    ["GREET_MORNING"] = "  Selamat pagi!  ",
+                    ["headpat"] = longSubtitle,
+                    ["empty_entry"] = "   ",
+                    ["bad_type"] = 123
+                }
+            },
+            animations = new
+            {
+                idle = new { file = "idle.png", frames = 1, fps = 4, loop = true }
+            }
+        };
+        File.WriteAllText(Path.Combine(packDir, "character.json"), JsonSerializer.Serialize(manifest));
+
+        (bool ok, LoadedCharacterPackInfo? pack, string? error) = CharacterPackValidator.ValidatePackDirectory(packDir);
+        Assert.True(ok, error);
+        Assert.NotNull(pack);
+        Assert.NotNull(pack!.Manifest.Voice);
+        Assert.NotNull(pack.Manifest.Voice!.Subtitles);
+        IReadOnlyDictionary<string, string> subtitles = pack.Manifest.Voice.Subtitles!;
+        Assert.Equal("Selamat pagi!", subtitles["greet_morning"]);
+        Assert.Equal(120, subtitles["headpat"].Length);
+        Assert.False(subtitles.ContainsKey("empty_entry"));
+        Assert.False(subtitles.ContainsKey("bad_type"));
+        Assert.Contains(pack.Warnings, w => w.Contains("bad_type", StringComparison.Ordinal));
+        Assert.Contains(pack.Warnings, w => w.Contains("headpat", StringComparison.Ordinal));
+    }
+
+    private sealed class OversizedStreamContent(int totalBytes) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            byte[] chunk = new byte[64 * 1024];
+            Array.Fill(chunk, (byte)'x');
+            int remaining = totalBytes;
+            while (remaining > 0)
+            {
+                int toWrite = Math.Min(chunk.Length, remaining);
+                await stream.WriteAsync(chunk.AsMemory(0, toWrite));
+                remaining -= toWrite;
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset Now => now;

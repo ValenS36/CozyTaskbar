@@ -322,6 +322,69 @@ public sealed class StudyTimerServiceTests : IDisposable
     }
 
     [Fact]
+    public void StartBreak_DuringFocusWithAtLeastOneMinute_PersistsSessionBeforeBreakAndClearsFocusModeOnce()
+    {
+        var completed = new List<StudySessionRecord>();
+        _service.FocusCompleted += (_, rec) => completed.Add(rec);
+
+        _service.StartFocus(StudyTechnique.Pomodoro);
+        _clock.Now = _clock.Now.AddMinutes(10);
+
+        _service.StartBreak();
+
+        Assert.Equal([true, false], _focusModeCalls);
+        var rec = Assert.Single(completed);
+        Assert.Equal(10, rec.ActualMinutes);
+        Assert.Equal(2, rec.CoinsEarned);
+        Assert.Single(_sessions.ListRecent());
+        Assert.Equal(2, _ledger.GetBalance());
+
+        StudyTimerSnapshot snap = _service.GetSnapshot();
+        Assert.Equal(StudyPhase.Break, snap.Phase);
+        Assert.Equal(5, snap.PlannedBreakMinutes);
+    }
+
+    [Fact]
+    public void StartBreak_DuringPausedFlowtime_PersistsElapsedAndUsesComputedBreakMinutes()
+    {
+        var completed = new List<StudySessionRecord>();
+        _service.FocusCompleted += (_, rec) => completed.Add(rec);
+
+        _service.StartFocus(StudyTechnique.Flowtime);
+        _clock.Now = _clock.Now.AddMinutes(12);
+        _service.Pause();
+        _clock.Now = _clock.Now.AddMinutes(5);
+
+        _service.StartBreak();
+
+        Assert.Equal([true, false], _focusModeCalls);
+        var rec = Assert.Single(completed);
+        Assert.Equal(12, rec.ActualMinutes);
+        Assert.Equal(2, rec.CoinsEarned);
+        Assert.Equal(StudyPhase.Break, _service.GetSnapshot().Phase);
+        Assert.Equal(2, _service.GetSnapshot().PlannedBreakMinutes);
+    }
+
+    [Fact]
+    public void StartBreak_DuringFocusUnderOneMinute_SkipsSessionPersistButClearsFocusModeOnce()
+    {
+        int completedCount = 0;
+        _service.FocusCompleted += (_, _) => completedCount++;
+
+        _service.StartFocus(StudyTechnique.Pomodoro);
+        _clock.Now = _clock.Now.AddSeconds(45);
+
+        _service.StartBreak(overrideMinutes: 3);
+
+        Assert.Equal([true, false], _focusModeCalls);
+        Assert.Equal(0, completedCount);
+        Assert.Empty(_sessions.ListRecent());
+        Assert.Empty(_ledger.ListRecent());
+        Assert.Equal(StudyPhase.Break, _service.GetSnapshot().Phase);
+        Assert.Equal(3, _service.GetSnapshot().PlannedBreakMinutes);
+    }
+
+    [Fact]
     public void GetTotalFocusMinutesToday_SumsOnlyMatchingLocalDay_AndListRecentHonorsLimit()
     {
         var localDay = new DateTimeOffset(2026, 12, 28, 1, 0, 0, TimeSpan.FromHours(7));

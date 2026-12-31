@@ -9,6 +9,8 @@ namespace CozyHouse.Core.Persistence;
 /// </summary>
 public sealed class HouseDatabase(string dbPath)
 {
+    public const int CurrentSchemaVersion = 1;
+
     private const string SchemaSql = """
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
@@ -149,6 +151,13 @@ public sealed class HouseDatabase(string dbPath)
 
         var connection = new SqliteConnection(connectionString);
         connection.Open();
+
+        using (var pragmaCmd = connection.CreateCommand())
+        {
+            pragmaCmd.CommandText = "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;";
+            pragmaCmd.ExecuteNonQuery();
+        }
+
         return connection;
     }
 
@@ -179,6 +188,26 @@ public sealed class HouseDatabase(string dbPath)
 
         SeedRooms(connection, transaction);
         SeedInitialCharacterState(connection, transaction);
+
+        long userVersion = 0;
+        using (var versionCmd = connection.CreateCommand())
+        {
+            versionCmd.Transaction = transaction;
+            versionCmd.CommandText = "PRAGMA user_version;";
+            object? scalar = versionCmd.ExecuteScalar();
+            if (scalar is long versionLong)
+            {
+                userVersion = versionLong;
+            }
+        }
+
+        if (userVersion == 0)
+        {
+            using var setVersionCmd = connection.CreateCommand();
+            setVersionCmd.Transaction = transaction;
+            setVersionCmd.CommandText = $"PRAGMA user_version = {CurrentSchemaVersion};";
+            setVersionCmd.ExecuteNonQuery();
+        }
 
         transaction.Commit();
     }

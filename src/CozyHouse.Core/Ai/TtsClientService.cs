@@ -13,14 +13,21 @@ namespace CozyHouse.Core.Ai;
 /// Stateless HTTP client for dynamic text-to-speech synthesis (Gemini 3.8 TTS or custom HTTP)
 /// and Gemini Voice Design, backed by a bounded local disk audio cache.
 /// </summary>
-public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore secretStore)
+public sealed partial class TtsClientService(
+    HttpClient httpClient,
+    ISecretStore secretStore,
+    ISecretStore? customTtsSecretStore = null)
 {
     public const int MaxAudioResponseBytes = 10 * 1024 * 1024;
+    public const int MaxGeminiJsonResponseBytes = 16 * 1024 * 1024;
+    public const int MaxErrorResponseBytes = 256 * 1024;
+    public const int MaxVoiceIdFileNameLength = 64;
     public const int MaxCacheFiles = 25;
     public const int DefaultSampleRate = 24000;
     public const string DefaultGeminiBaseUrl = "https://generativelanguage.googleapis.com";
 
     private const int MaxErrorBodyLength = 240;
+    private const string FallbackVoiceIdFileName = "custom";
     private const string GeminiApiKeyHeader = "x-goog-api-key";
     private const string RedactedPlaceholder = "[REDACTED]";
 
@@ -28,6 +35,7 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
 
     private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
     private readonly ISecretStore _secretStore = secretStore ?? throw new ArgumentNullException(nameof(secretStore));
+    private readonly ISecretStore? _customTtsSecretStore = customTtsSecretStore;
 
     [GeneratedRegex(@"https?://\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UrlRegex();
@@ -37,6 +45,32 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex WhitespaceRegex();
+
+    [GeneratedRegex(@"(?:^|[;\s])rate\s*=\s*(\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MimeRateRegex();
+
+    public static string SanitizeVoiceIdForFileName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return FallbackVoiceIdFileName;
+        }
+
+        var sb = new StringBuilder(Math.Min(raw.Length, MaxVoiceIdFileNameLength));
+        foreach (char ch in raw)
+        {
+            if (char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-')
+            {
+                sb.Append(ch);
+                if (sb.Length >= MaxVoiceIdFileNameLength)
+                {
+                    break;
+                }
+            }
+        }
+
+        return sb.Length > 0 ? sb.ToString() : FallbackVoiceIdFileName;
+    }
 
     public static string GetDefaultAudioCacheDirectory()
     {
@@ -116,7 +150,16 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
         if (normalizedMime.StartsWith("audio/l16", StringComparison.Ordinal) ||
             normalizedMime.StartsWith("audio/pcm", StringComparison.Ordinal))
         {
-            return WrapPcm16MonoAsWav(rawBytes, sampleRate > 0 ? sampleRate : DefaultSampleRate);
+            int resolvedRate = sampleRate > 0 ? sampleRate : DefaultSampleRate;
+            Match rateMatch = MimeRateRegex().Match(normalizedMime);
+            if (rateMatch.Success &&
+                int.TryParse(rateMatch.Groups[1].Value, out int parsedRate) &&
+                parsedRate > 0)
+            {
+                resolvedRate = parsedRate;
+            }
+
+            return WrapPcm16MonoAsWav(rawBytes, resolvedRate);
         }
 
         return rawBytes;
@@ -190,22 +233,30 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
             return new AiResult<string>(false, null, synthResult.ErrorMessage ?? "Gagal menghasilkan audio TTS.");
         }
 
+        string? tempPath = null;
         try
         {
             Directory.CreateDirectory(targetDir);
             string ext = synthResult.Value.Extension == ".mp3" ? ".mp3" : ".wav";
             string finalPath = Path.Combine(targetDir, $"tts_{hashKey}{ext}");
-            string tempPath = finalPath + $".{Guid.NewGuid():N}.tmp";
+            tempPath = finalPath + $".{Guid.NewGuid():N}.tmp";
 
             await File.WriteAllBytesAsync(tempPath, synthResult.Value.AudioBytes, ct).ConfigureAwait(false);
             File.Move(tempPath, finalPath, overwrite: true);
+            tempPath = null;
             PruneCacheDirectory(targetDir, MaxCacheFiles);
 
             return new AiResult<string>(true, finalPath, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            TryDeleteFileSafe(tempPath);
             return new AiResult<string>(false, null, $"Gagal menyimpan cache audio: {ex.Message}");
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteFileSafe(tempPath);
+            throw;
         }
     }
 
@@ -294,13 +345,29 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
 
-            string responseBody = await ReadTextSafelyAsync(response, timeoutCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return Fail<DesignedVoiceResult>(FormatHttpError(response.StatusCode, responseBody, rawApiKey), rawApiKey);
+                string errorBody = await ReadTextSafelyAsync(
+                        response,
+                        MaxErrorResponseBytes,
+                        truncateOnLimit: true,
+                        timeoutCts.Token)
+                    .ConfigureAwait(false);
+                return Fail<DesignedVoiceResult>(FormatHttpError(response.StatusCode, errorBody, rawApiKey), rawApiKey);
             }
 
+            string responseBody = await ReadTextSafelyAsync(
+                    response,
+                    MaxGeminiJsonResponseBytes,
+                    truncateOnLimit: false,
+                    timeoutCts.Token)
+                .ConfigureAwait(false);
+
             return ParseDesignedVoiceResponse(responseBody, resolvedDisplayName, rawApiKey);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail<DesignedVoiceResult>(ex.Message, rawApiKey);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -404,13 +471,29 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
                 .ConfigureAwait(false);
 
-            string responseBody = await ReadTextSafelyAsync(response, timeoutCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return Fail<(byte[], string)>(FormatHttpError(response.StatusCode, responseBody, rawApiKey), rawApiKey);
+                string errorBody = await ReadTextSafelyAsync(
+                        response,
+                        MaxErrorResponseBytes,
+                        truncateOnLimit: true,
+                        timeoutCts.Token)
+                    .ConfigureAwait(false);
+                return Fail<(byte[], string)>(FormatHttpError(response.StatusCode, errorBody, rawApiKey), rawApiKey);
             }
 
+            string responseBody = await ReadTextSafelyAsync(
+                    response,
+                    MaxGeminiJsonResponseBytes,
+                    truncateOnLimit: false,
+                    timeoutCts.Token)
+                .ConfigureAwait(false);
+
             return ParseGeminiTtsAudio(responseBody, rawApiKey);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Fail<(byte[], string)>(ex.Message, rawApiKey);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -444,7 +527,7 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
                 "Endpoint TTS kustom tidak valid. Gunakan https:// (atau http:// untuk localhost/127.0.0.1/::1).");
         }
 
-        string? rawApiKey = _secretStore.Load();
+        string? rawApiKey = _customTtsSecretStore?.Load();
         string? trimmedApiKey = rawApiKey?.Trim();
 
         string requestJson = JsonSerializer.Serialize(new
@@ -477,7 +560,12 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
 
             if (!response.IsSuccessStatusCode)
             {
-                string errorBody = await ReadTextSafelyAsync(response, timeoutCts.Token).ConfigureAwait(false);
+                string errorBody = await ReadTextSafelyAsync(
+                        response,
+                        MaxErrorResponseBytes,
+                        truncateOnLimit: true,
+                        timeoutCts.Token)
+                    .ConfigureAwait(false);
                 return Fail<(byte[], string)>(FormatHttpError(response.StatusCode, errorBody, rawApiKey), rawApiKey);
             }
 
@@ -647,7 +735,7 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
 
             return new AiResult<DesignedVoiceResult>(
                 true,
-                new DesignedVoiceResult(voiceId, displayName, sampleWav),
+                new DesignedVoiceResult(SanitizeVoiceIdForFileName(voiceId), displayName, sampleWav),
                 null);
         }
         catch (FormatException)
@@ -780,9 +868,12 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
         try
         {
             var files = new DirectoryInfo(directory)
-                .GetFiles("tts_*.*")
-                .Where(f => f.Extension.Equals(".wav", StringComparison.OrdinalIgnoreCase) ||
-                            f.Extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+                .GetFiles()
+                .Where(f =>
+                    (f.Name.StartsWith("tts_", StringComparison.OrdinalIgnoreCase) ||
+                     f.Name.StartsWith("voice_preview_", StringComparison.OrdinalIgnoreCase)) &&
+                    (f.Extension.Equals(".wav", StringComparison.OrdinalIgnoreCase) ||
+                     f.Extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .ToArray();
 
@@ -802,6 +893,25 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
         }
     }
 
+    private static void TryDeleteFileSafe(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     private static void TouchFileUtcSafe(string path)
     {
         try
@@ -813,11 +923,53 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
         }
     }
 
-    private static async Task<string> ReadTextSafelyAsync(HttpResponseMessage response, CancellationToken ct)
+    private static async Task<string> ReadTextSafelyAsync(
+        HttpResponseMessage response,
+        int maxBytes,
+        bool truncateOnLimit,
+        CancellationToken ct)
     {
+        if (!truncateOnLimit &&
+            response.Content.Headers.ContentLength is long contentLength &&
+            contentLength > maxBytes)
+        {
+            throw new InvalidOperationException(
+                $"Ukuran respons teks dari layanan TTS melebihi batas aman ({maxBytes / (1024 * 1024)} MB).");
+        }
+
         try
         {
-            return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            byte[] buffer = new byte[16 * 1024];
+            int totalRead = 0;
+
+            while (true)
+            {
+                int remaining = truncateOnLimit ? maxBytes - totalRead : buffer.Length;
+                if (remaining <= 0)
+                {
+                    break;
+                }
+
+                int toRead = Math.Min(buffer.Length, remaining);
+                int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+                if (!truncateOnLimit && totalRead > maxBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"Ukuran respons teks dari layanan TTS melebihi batas aman ({maxBytes / (1024 * 1024)} MB).");
+                }
+
+                ms.Write(buffer, 0, read);
+            }
+
+            return Encoding.UTF8.GetString(ms.ToArray());
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException)
         {
@@ -883,11 +1035,17 @@ public sealed partial class TtsClientService(HttpClient httpClient, ISecretStore
         string result = text;
         if (!string.IsNullOrWhiteSpace(rawApiKey))
         {
-            result = result.Replace(rawApiKey, RedactedPlaceholder, StringComparison.Ordinal);
             string trimmed = rawApiKey.Trim();
-            if (!string.Equals(trimmed, rawApiKey, StringComparison.Ordinal) && trimmed.Length > 0)
+            result = result.Replace(rawApiKey, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+            if (!string.Equals(trimmed, rawApiKey, StringComparison.OrdinalIgnoreCase) && trimmed.Length > 0)
             {
-                result = result.Replace(trimmed, RedactedPlaceholder, StringComparison.Ordinal);
+                result = result.Replace(trimmed, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
+            }
+
+            string escaped = Uri.EscapeDataString(trimmed);
+            if (!string.Equals(escaped, trimmed, StringComparison.OrdinalIgnoreCase) && escaped.Length > 0)
+            {
+                result = result.Replace(escaped, RedactedPlaceholder, StringComparison.OrdinalIgnoreCase);
             }
         }
 

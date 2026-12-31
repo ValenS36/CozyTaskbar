@@ -314,6 +314,7 @@ public sealed class ShopAndDecorServiceTests : IDisposable
         Assert.Equal(new VirtualRect(232, 57, 22, 16), DecorSlots.FindSlot(RoomId.Kitchen, "kitchen_table_right")!.Bounds);
         Assert.Equal(new VirtualRect(142, 57, 20, 16), DecorSlots.FindSlot(RoomId.Bedroom, "bedroom_desk_left")!.Bounds);
         Assert.Equal(new VirtualRect(168, 57, 19, 16), DecorSlots.FindSlot(RoomId.Bedroom, "bedroom_desk_right")!.Bounds);
+        Assert.Equal(new VirtualRect(262, 24, 34, 24), DecorSlots.FindSlot(RoomId.Living, "living_wall_right")!.Bounds);
         Assert.Equal(new VirtualRect(265, 65, 24, 16), DecorSlots.FindSlot(RoomId.Living, "living_table_side")!.Bounds);
         Assert.Equal(new VirtualRect(96, 46, 28, 16), DecorSlots.FindSlot(RoomId.Living, "living_window_sill")!.Bounds);
         Assert.Equal(new VirtualRect(250, 70, 28, 16), DecorSlots.FindSlot(RoomId.Garden, "garden_table_ledge")!.Bounds);

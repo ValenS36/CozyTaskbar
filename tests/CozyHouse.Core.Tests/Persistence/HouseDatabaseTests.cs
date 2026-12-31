@@ -94,6 +94,48 @@ public sealed class HouseDatabaseTests : IDisposable
         Assert.Equal(expected, HouseDatabase.GetDefaultDbPath());
     }
 
+    [Fact]
+    public void OpenConnection_EnablesBusyTimeoutAndForeignKeys()
+    {
+        var db = new HouseDatabase(_tempDb);
+        db.Initialize();
+
+        using var conn = db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA busy_timeout;";
+        Assert.Equal(5000L, (long)cmd.ExecuteScalar()!);
+
+        cmd.CommandText = "PRAGMA foreign_keys;";
+        Assert.Equal(1L, (long)cmd.ExecuteScalar()!);
+    }
+
+    [Fact]
+    public void Initialize_SetsUserVersionToOneWhenZeroAndDoesNotDowngrade()
+    {
+        var db = new HouseDatabase(_tempDb);
+        db.Initialize();
+
+        using (var conn = db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA user_version;";
+            Assert.Equal(1L, (long)cmd.ExecuteScalar()!);
+
+            cmd.CommandText = "PRAGMA user_version = 2;";
+            cmd.ExecuteNonQuery();
+        }
+
+        // Re-initializing must not downgrade an existing higher schema version.
+        db.Initialize();
+
+        using (var conn = db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA user_version;";
+            Assert.Equal(2L, (long)cmd.ExecuteScalar()!);
+        }
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

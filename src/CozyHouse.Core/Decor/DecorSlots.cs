@@ -5,7 +5,7 @@ namespace CozyHouse.Core.Decor;
 
 /// <summary>
 /// Canonical placement slots for decor items in each room.
-/// All bounds stay inside [10..330] x [14..90] to preserve the transparent click-through margin.
+/// All bounds stay inside [8..332] x [12..103] to preserve the transparent click-through margin.
 /// </summary>
 public static class DecorSlots
 {
@@ -61,7 +61,7 @@ public static class DecorSlots
             [
                 new DecorSlot("living_wall_sofa", "Dinding Kiri", RoomId.Living, DecorLayer.Wall, new VirtualRect(32, 22, 46, 24), WallZIndex),
                 new DecorSlot("living_wall_center", "Dinding Tengah", RoomId.Living, DecorLayer.Wall, new VirtualRect(146, 22, 46, 24), WallZIndex),
-                new DecorSlot("living_wall_right", "Dinding Kanan", RoomId.Living, DecorLayer.Wall, new VirtualRect(290, 24, 34, 24), WallZIndex),
+                new DecorSlot("living_wall_right", "Dinding Kanan", RoomId.Living, DecorLayer.Wall, new VirtualRect(262, 24, 34, 24), WallZIndex),
                 new DecorSlot("living_floor_left", "Sudut Kiri", RoomId.Living, DecorLayer.Floor, new VirtualRect(18, 75, 34, 28), FloorZIndex),
                 new DecorSlot("living_floor_mid", "Lantai Depan", RoomId.Living, DecorLayer.Floor, new VirtualRect(166, 79, 48, 24), FloorZIndex),
                 new DecorSlot("living_floor_right", "Sudut Kanan", RoomId.Living, DecorLayer.Floor, new VirtualRect(216, 83, 40, 20), FloorZIndex),
