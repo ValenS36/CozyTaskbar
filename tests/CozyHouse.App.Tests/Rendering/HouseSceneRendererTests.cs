@@ -350,6 +350,133 @@ public class HouseSceneRendererTests
     }
 
     [Fact]
+    public void RenderFrame_RightSideSpeechBubble_StaysClearOfTopRightHamburgerArea()
+    {
+        var rightEdge = new CharacterState("starter", RoomId.Kitchen, CharacterFsmState.Idle, HouseStateEngine.FloorRightX, new FixedClock().Now);
+        var engine = new HouseStateEngine(new FixedClock(), new FixedRandom(), RoomId.Kitchen, rightEdge);
+        using var renderer = new HouseSceneRenderer();
+
+        byte[] baseline = renderer.RenderFrame(engine).Bytes;
+        byte[] withBubble = renderer.RenderFrame(engine, "Pesan panjang di pojok kanan atas!").Bytes;
+
+        Assert.NotEqual(baseline, withBubble);
+
+        using var baselineBitmap = new SKBitmap(HouseSceneRenderer.Width, HouseSceneRenderer.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bubbleBitmap = new SKBitmap(HouseSceneRenderer.Width, HouseSceneRenderer.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        System.Runtime.InteropServices.Marshal.Copy(baseline, 0, baselineBitmap.GetPixels(), baseline.Length);
+        System.Runtime.InteropServices.Marshal.Copy(withBubble, 0, bubbleBitmap.GetPixels(), withBubble.Length);
+
+        // Top-right hamburger zone (x >= 302, y < 36) must be completely untouched by the bubble.
+        for (int y = 0; y < 36; y++)
+        {
+            for (int x = 302; x < HouseSceneRenderer.Width; x++)
+            {
+                Assert.Equal(baselineBitmap.GetPixel(x, y), bubbleBitmap.GetPixel(x, y));
+            }
+        }
+
+        // Confirm the bubble actually rendered visibly just to the left of x = 300.
+        bool hasBubblePixelInLeftZone = false;
+        for (int y = 12; y < 36 && !hasBubblePixelInLeftZone; y++)
+        {
+            for (int x = 200; x <= 300 && !hasBubblePixelInLeftZone; x++)
+            {
+                if (baselineBitmap.GetPixel(x, y) != bubbleBitmap.GetPixel(x, y))
+                {
+                    hasBubblePixelInLeftZone = true;
+                }
+            }
+        }
+
+        Assert.True(hasBubblePixelInLeftZone);
+    }
+
+    [Fact]
+    public void DrawSpeechBubble_DirectCallAtTopRight_LeavesHamburgerCornerTransparent()
+    {
+        using var bitmap = new SKBitmap(HouseSceneRenderer.Width, HouseSceneRenderer.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        using var paint = new SKPaint { IsAntialias = false, Style = SKPaintStyle.Fill };
+        using var typeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyleWeight.SemiBold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
+        using var font = new SKFont(typeface, 9f);
+
+        canvas.Clear(SKColors.Transparent);
+        PlaceholderPixelAssets.DrawSpeechBubble(canvas, paint, font, anchorX: 330f, anchorY: 30, "Halo dari kanan atas!");
+        canvas.Flush();
+
+        for (int y = 0; y < 36; y++)
+        {
+            for (int x = 302; x < HouseSceneRenderer.Width; x++)
+            {
+                Assert.True(bitmap.GetPixel(x, y).Alpha == 0, $"Expected transparent pixel at ({x}, {y}) inside hamburger corner.");
+            }
+        }
+
+        bool hasOpaqueBubblePixel = false;
+        for (int y = 0; y < 36 && !hasOpaqueBubblePixel; y++)
+        {
+            for (int x = 100; x <= 300 && !hasOpaqueBubblePixel; x++)
+            {
+                if (bitmap.GetPixel(x, y).Alpha > 0)
+                {
+                    hasOpaqueBubblePixel = true;
+                }
+            }
+        }
+
+        Assert.True(hasOpaqueBubblePixel);
+    }
+
+    [Fact]
+    public void DrawTimeOfDayAtmosphere_MatchesHudClockFormatterPhaseAtBoundaries()
+    {
+        var engine = new HouseStateEngine(new FixedClock(), new FixedRandom(), RoomId.Bedroom);
+        using var renderer = new HouseSceneRenderer();
+
+        byte[] hour4 = renderer.RenderFrame(engine, ambientHour: 4).Bytes;
+        byte[] hour5 = renderer.RenderFrame(engine, ambientHour: 5).Bytes;
+        byte[] hour10 = renderer.RenderFrame(engine, ambientHour: 10).Bytes;
+        byte[] hour11 = renderer.RenderFrame(engine, ambientHour: 11).Bytes;
+        byte[] hour14 = renderer.RenderFrame(engine, ambientHour: 14).Bytes;
+        byte[] hour15 = renderer.RenderFrame(engine, ambientHour: 15).Bytes;
+        byte[] hour17 = renderer.RenderFrame(engine, ambientHour: 17).Bytes;
+        byte[] hour18 = renderer.RenderFrame(engine, ambientHour: 18).Bytes;
+        byte[] hour23 = renderer.RenderFrame(engine, ambientHour: 23).Bytes;
+
+        Assert.Equal(HudTimeOfDayPhase.Night, HudClockFormatter.GetPhase(4));
+        Assert.Equal(HudTimeOfDayPhase.Morning, HudClockFormatter.GetPhase(5));
+        Assert.Equal(HudTimeOfDayPhase.Day, HudClockFormatter.GetPhase(11));
+        Assert.Equal(HudTimeOfDayPhase.Evening, HudClockFormatter.GetPhase(15));
+        Assert.Equal(HudTimeOfDayPhase.Night, HudClockFormatter.GetPhase(18));
+
+        // Intra-phase frames must match identically.
+        Assert.Equal(hour5, hour10);
+        Assert.Equal(hour11, hour14);
+        Assert.Equal(hour15, hour17);
+        Assert.Equal(hour18, hour23);
+        Assert.Equal(hour4, hour18);
+
+        // Every phase boundary must transition visibly.
+        Assert.NotEqual(hour4, hour5);
+        Assert.NotEqual(hour10, hour11);
+        Assert.NotEqual(hour14, hour15);
+        Assert.NotEqual(hour17, hour18);
+    }
+
+    [Fact]
+    public void TruncateSpeechBubbleText_NormalizesWhitespaceAndIsIdempotent()
+    {
+        string longText = "  Halo   dunia,   ini pesan   yang sangat panjang sekali ya!  ";
+        string once = PlaceholderPixelAssets.TruncateSpeechBubbleText(longText);
+        string twice = PlaceholderPixelAssets.TruncateSpeechBubbleText(once);
+
+        Assert.Equal(once, twice);
+        Assert.True(once.Length <= PlaceholderPixelAssets.MaxSpeechBubbleChars);
+        Assert.EndsWith("…", once);
+        Assert.DoesNotContain("  ", once);
+    }
+
+    [Fact]
     public void RenderFrame_ThrowsAfterDispose()
     {
         var engine = new HouseStateEngine(new FixedClock(), new FixedRandom(), RoomId.Bedroom);

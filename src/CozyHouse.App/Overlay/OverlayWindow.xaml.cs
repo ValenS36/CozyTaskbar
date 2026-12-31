@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -36,7 +35,6 @@ public partial class OverlayWindow : Window
     private const double AnimTimeWrapSeconds = 3600.0;
     private const double HeadpatStrokeThresholdPx = 24.0;
     private const double HeadpatCooldownSeconds = 4.0;
-    private const int MaxSpeechBubbleLength = 34;
 
     private static readonly string[] HeadpatMessages =
     [
@@ -233,7 +231,7 @@ public partial class OverlayWindow : Window
         ApplyWindowDimensionsAndHudLayout(normalized);
         ScreenPoint clamped = ScreenBoundsClamp.ClampToWorkArea(
             new ScreenPoint(Left, Top),
-            GetPrimaryWorkArea(),
+            GetCurrentMonitorWorkArea(),
             _currentScale,
             HudHeight);
         Left = clamped.X;
@@ -255,7 +253,7 @@ public partial class OverlayWindow : Window
     public void ResetPosition()
     {
         ScreenPoint pos = ScreenBoundsClamp.GetDefaultAboveTaskbarPosition(
-            GetPrimaryWorkArea(),
+            GetCurrentMonitorWorkArea(),
             _currentScale,
             HudHeight);
         Left = pos.X;
@@ -489,6 +487,36 @@ public partial class OverlayWindow : Window
         PersistCurrentSettings();
         CharacterState snapshot = _engine.CaptureCharacterState(_settings.ActiveCharacterId);
         _characterStateRepository.Save(snapshot);
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (_isClosed)
+        {
+            return;
+        }
+
+        ApplyWindowDimensionsAndHudLayout(_currentScale);
+        ScreenPoint clamped = ScreenBoundsClamp.ClampToWorkArea(
+            new ScreenPoint(Left, Top),
+            GetCurrentMonitorWorkArea(newDpi),
+            _currentScale,
+            HudHeight);
+        Left = clamped.X;
+        Top = clamped.Y;
+
+        _settings = _settings with
+        {
+            WindowX = clamped.X,
+            WindowY = clamped.Y,
+            Scale = _currentScale
+        };
+
+        if (!_isHidden)
+        {
+            RenderCurrentFrame();
+        }
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -764,54 +792,8 @@ public partial class OverlayWindow : Window
 
     private void ShowSpeechBubble(string message) => ShowNotificationBubble(message);
 
-    private static string TruncateForBubble(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return string.Empty;
-        }
-
-        var sb = new StringBuilder(Math.Min(text.Length, MaxSpeechBubbleLength + 8));
-        bool previousWasSpace = false;
-
-        foreach (char ch in text.Trim())
-        {
-            if (char.IsWhiteSpace(ch))
-            {
-                if (!previousWasSpace)
-                {
-                    sb.Append(' ');
-                    previousWasSpace = true;
-                }
-            }
-            else
-            {
-                sb.Append(ch);
-                previousWasSpace = false;
-            }
-        }
-
-        string normalized = sb.ToString().Trim();
-        if (normalized.Length <= MaxSpeechBubbleLength)
-        {
-            return normalized;
-        }
-
-        int cutLength = MaxSpeechBubbleLength - 1;
-        while (cutLength > 0 && char.IsWhiteSpace(normalized[cutLength - 1]))
-        {
-            cutLength--;
-        }
-
-        if (cutLength > 0 && char.IsHighSurrogate(normalized[cutLength - 1]))
-        {
-            cutLength--;
-        }
-
-        return cutLength == 0
-            ? "…"
-            : string.Concat(normalized.AsSpan(0, cutLength), "…");
-    }
+    private static string TruncateForBubble(string text) =>
+        PlaceholderPixelAssets.TruncateSpeechBubbleText(text);
 
     private void BeginDragMove()
     {
@@ -827,7 +809,7 @@ public partial class OverlayWindow : Window
 
         ScreenPoint clamped = ScreenBoundsClamp.ClampToWorkArea(
             new ScreenPoint(Left, Top),
-            GetPrimaryWorkArea(),
+            GetCurrentMonitorWorkArea(),
             _currentScale,
             HudHeight);
         Left = clamped.X;
@@ -858,24 +840,27 @@ public partial class OverlayWindow : Window
 
     private ScreenPoint ResolveInitialPosition(OverlaySettings settings)
     {
-        ScreenRect workArea = GetPrimaryWorkArea();
-        return settings.HasSavedPosition
-            ? ScreenBoundsClamp.ClampToWorkArea(
+        if (settings.HasSavedPosition)
+        {
+            ScreenRect savedMonitorWorkArea = MonitorWorkAreaHelper.GetWorkAreaForPoint(
+                settings.WindowX,
+                settings.WindowY,
+                this);
+            return ScreenBoundsClamp.ClampToWorkArea(
                 new ScreenPoint(settings.WindowX, settings.WindowY),
-                workArea,
-                _currentScale,
-                HudHeight)
-            : ScreenBoundsClamp.GetDefaultAboveTaskbarPosition(
-                workArea,
+                savedMonitorWorkArea,
                 _currentScale,
                 HudHeight);
+        }
+
+        return ScreenBoundsClamp.GetDefaultAboveTaskbarPosition(
+            GetCurrentMonitorWorkArea(),
+            _currentScale,
+            HudHeight);
     }
 
-    private static ScreenRect GetPrimaryWorkArea()
-    {
-        Rect area = SystemParameters.WorkArea;
-        return new ScreenRect(area.Left, area.Top, area.Width, area.Height);
-    }
+    private ScreenRect GetCurrentMonitorWorkArea(DpiScale? dpiOverride = null) =>
+        MonitorWorkAreaHelper.GetWorkAreaForWindow(this, dpiOverride);
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b) =>
         CreateFrozenBrush(255, r, g, b);
@@ -953,11 +938,11 @@ public partial class OverlayWindow : Window
         SoundMenuStatusText.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
     }
 
-    private static VoiceCueKind GetGreetingCue(int hour) => hour switch
+    private static VoiceCueKind GetGreetingCue(int hour) => HudClockFormatter.GetPhase(hour) switch
     {
-        >= 5 and <= 10 => VoiceCueKind.GreetMorning,
-        >= 11 and <= 14 => VoiceCueKind.GreetAfternoon,
-        >= 15 and <= 17 => VoiceCueKind.GreetEvening,
+        HudTimeOfDayPhase.Morning => VoiceCueKind.GreetMorning,
+        HudTimeOfDayPhase.Day => VoiceCueKind.GreetAfternoon,
+        HudTimeOfDayPhase.Evening => VoiceCueKind.GreetEvening,
         _ => VoiceCueKind.GreetNight
     };
 
@@ -979,13 +964,14 @@ public partial class OverlayWindow : Window
         InteractiveMenuStatusText.Foreground = _isInteractiveMode ? ActiveAccentBrush : MutedTextBrush;
     }
 
-    private static string GetTimeOfDayGreeting(int hour) => hour switch
+    private static string GetTimeOfDayGreeting(int hour) => HudClockFormatter.GetPhase(hour) switch
     {
-        >= 5 and <= 10 => "Selamat pagi! Semangat hari ini.",
-        >= 11 and <= 14 => "Selamat siang! Jangan lupa makan.",
-        >= 15 and <= 17 => "Selamat sore! Waktunya teh hangat.",
-        >= 18 and <= 21 => "Selamat malam! Bagaimana harimu?",
-        _ => "Sudah larut, yuk istirahat."
+        HudTimeOfDayPhase.Morning => "Selamat pagi! Semangat hari ini.",
+        HudTimeOfDayPhase.Day => "Selamat siang! Jangan lupa makan.",
+        HudTimeOfDayPhase.Evening => "Selamat sore! Waktunya teh hangat.",
+        _ => hour is >= 18 and <= 21
+            ? "Selamat malam! Bagaimana harimu?"
+            : "Sudah larut, yuk istirahat."
     };
 
     private void ResetHeadpatTracking()
@@ -1024,6 +1010,7 @@ public partial class OverlayWindow : Window
                 _engine.TriggerHeadpat();
                 string message = HeadpatMessages[_headpatMessageIndex % HeadpatMessages.Length];
                 _headpatMessageIndex++;
+                RegisterInteraction();
                 ShowSpeechBubble(message);
                 VoiceCueTriggered?.Invoke(this, VoiceCueKind.Headpat);
             }
@@ -1050,9 +1037,9 @@ public partial class OverlayWindow : Window
         {
             case HitTargetKind.Character:
                 _engine.HandleCharacterClicked();
+                RegisterInteraction();
                 if (e.ClickCount >= 2)
                 {
-                    RegisterInteraction();
                     ToolRequested?.Invoke(this, "chat");
                 }
                 else
@@ -1088,12 +1075,14 @@ public partial class OverlayWindow : Window
                     _engine.CommandActivity(targetRoom, activity);
                     _lastObservedCharacterRoom = _engine.CharacterRoom;
                     UpdateRoomTabsUi();
+                    RegisterInteraction();
                     ShowSpeechBubble(bubble);
                     VoiceCueTriggered?.Invoke(this, MapActivityToCue(activity));
                     e.Handled = true;
                 }
                 else if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
                 {
+                    RegisterInteraction();
                     ShowSpeechBubble(hit.PlaceholderMessage);
                     e.Handled = true;
                 }

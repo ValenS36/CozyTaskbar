@@ -222,11 +222,12 @@ public sealed class HouseSceneRenderer : IDisposable
 
     private void DrawTimeOfDayAtmosphere(RoomId room, int hour)
     {
-        SKColor? wash = hour switch
+        HudTimeOfDayPhase phase = HudClockFormatter.GetPhase(hour);
+        SKColor? wash = phase switch
         {
-            >= 6 and <= 10 => new SKColor(255, 244, 214, 10),
-            >= 11 and <= 15 => null,
-            >= 16 and <= 18 => new SKColor(232, 164, 68, 22),
+            HudTimeOfDayPhase.Morning => new SKColor(255, 244, 214, 10),
+            HudTimeOfDayPhase.Day => null,
+            HudTimeOfDayPhase.Evening => new SKColor(232, 164, 68, 22),
             _ => new SKColor(22, 26, 48, room == RoomId.Garden ? (byte)52 : (byte)38)
         };
 
@@ -244,7 +245,7 @@ public sealed class HouseSceneRenderer : IDisposable
         _fillPaint.Color = tint;
         _canvas.DrawRect(interiorRect, _fillPaint);
 
-        if (hour is >= 19 or <= 5)
+        if (phase == HudTimeOfDayPhase.Night)
         {
             SKRect lampRect = room switch
             {

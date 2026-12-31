@@ -1,3 +1,4 @@
+using System.Text;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Simulation;
 using SkiaSharp;
@@ -365,6 +366,57 @@ public static class PlaceholderPixelAssets
         }
     }
 
+    public const int MaxSpeechBubbleChars = 34;
+
+    public static string TruncateSpeechBubbleText(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(Math.Min(rawText.Length, MaxSpeechBubbleChars + 8));
+        bool previousWasSpace = false;
+
+        foreach (char ch in rawText.Trim())
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!previousWasSpace)
+                {
+                    sb.Append(' ');
+                    previousWasSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                previousWasSpace = false;
+            }
+        }
+
+        string normalized = sb.ToString().Trim();
+        if (normalized.Length <= MaxSpeechBubbleChars)
+        {
+            return normalized;
+        }
+
+        int cutLength = MaxSpeechBubbleChars - 1;
+        while (cutLength > 0 && char.IsWhiteSpace(normalized[cutLength - 1]))
+        {
+            cutLength--;
+        }
+
+        if (cutLength > 0 && char.IsHighSurrogate(normalized[cutLength - 1]))
+        {
+            cutLength--;
+        }
+
+        return cutLength == 0
+            ? "…"
+            : string.Concat(normalized.AsSpan(0, cutLength), "…");
+    }
+
     public static void DrawSpeechBubble(
         SKCanvas canvas,
         SKPaint paint,
@@ -373,44 +425,39 @@ public static class PlaceholderPixelAssets
         int anchorY,
         string rawText)
     {
-        string text = rawText.Trim();
-        if (text.Length == 0)
+        string displayText = TruncateSpeechBubbleText(rawText);
+        if (displayText.Length == 0)
         {
             return;
         }
 
-        const int maxChars = 34;
         const int maxBubbleWidth = 232;
         const int horizontalPadding = 12;
         const int maxTextWidth = maxBubbleWidth - horizontalPadding;
 
-        bool truncated = false;
-        if (text.Length > maxChars)
-        {
-            int cut = maxChars - 3;
-            if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
-            {
-                cut--;
-            }
-
-            text = text[..cut];
-            truncated = true;
-        }
-
-        string displayText = truncated ? string.Concat(text, "...") : text;
         float measured = font.MeasureText(displayText, paint);
         if (measured > maxTextWidth)
         {
-            int trimLen = text.Length;
+            string baseText = displayText.EndsWith('…')
+                ? displayText[..^1]
+                : displayText;
+            int trimLen = baseText.Length;
             while (trimLen > 0)
             {
                 trimLen--;
-                if (trimLen > 0 && char.IsHighSurrogate(text[trimLen - 1]))
+                while (trimLen > 0 && char.IsWhiteSpace(baseText[trimLen - 1]))
                 {
                     trimLen--;
                 }
 
-                string candidate = string.Concat(text.AsSpan(0, trimLen), "...");
+                if (trimLen > 0 && char.IsHighSurrogate(baseText[trimLen - 1]))
+                {
+                    trimLen--;
+                }
+
+                string candidate = trimLen == 0
+                    ? "…"
+                    : string.Concat(baseText.AsSpan(0, trimLen), "…");
                 float candidateWidth = font.MeasureText(candidate, paint);
                 if (candidateWidth <= maxTextWidth || trimLen == 0)
                 {
@@ -423,12 +470,19 @@ public static class PlaceholderPixelAssets
 
         int bubbleWidth = Math.Clamp((int)MathF.Ceiling(measured) + horizontalPadding, 30, maxBubbleWidth);
         const int bubbleHeight = 16;
+        const int hamburgerAvoidBottomY = 36;
+        const int hamburgerAvoidMaxRightX = 300;
 
-        // Clamp strictly inside room horizontal bounds so outer click-through margins stay alpha == 0.
-        int minLeft = HouseStateEngine.RoomLeftX + 2;
-        int maxLeft = HouseStateEngine.RoomRightX - 2 - bubbleWidth;
-        int left = Math.Clamp((int)MathF.Round(anchorX - bubbleWidth / 2f), minLeft, Math.Max(minLeft, maxLeft));
         int top = Math.Clamp(anchorY - bubbleHeight - 5, 2, HouseStateEngine.FloorY - 34);
+
+        // Clamp strictly inside room horizontal bounds so outer click-through margins stay alpha == 0,
+        // and keep the right edge clear of the top-right HamburgerButton when top < 36.
+        int minLeft = HouseStateEngine.RoomLeftX + 2;
+        int maxRight = top < hamburgerAvoidBottomY
+            ? Math.Min(HouseStateEngine.RoomRightX - 2, hamburgerAvoidMaxRightX)
+            : HouseStateEngine.RoomRightX - 2;
+        int maxLeft = maxRight - bubbleWidth;
+        int left = Math.Clamp((int)MathF.Round(anchorX - bubbleWidth / 2f), minLeft, Math.Max(minLeft, maxLeft));
 
         // Soft drop shadow + crisp 1 px dark espresso border + parchment fill.
         FillRect(canvas, paint, left + 1, top + 1, bubbleWidth, bubbleHeight, MasterPalette.ShadowDeep.WithAlpha(90));
