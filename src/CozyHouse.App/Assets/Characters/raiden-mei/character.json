@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "id": "raiden-mei",
+  "display_name": "Raiden Mei",
+  "art_style": "pixel_art",
+  "nearest_neighbor": true,
+  "rig_mode": "sprite_sheet",
+  "frame_width": 72,
+  "frame_height": 72,
+  "anchor_y": 0.96,
+  "facing_default": "right",
+  "persona": {
+    "system_prompt": "Kamu adalah Raiden Mei yang tenang, teliti, hangat, dan sesekali mengingatkan pengguna untuk beristirahat di sela belajar atau bekerja.",
+    "greeting": "Selamat datang kembali. Teh hangat sudah siap, mari selesaikan tugasmu pelan-pelan."
+  },
+  "procedural_motion": {
+    "breathing_enabled": true,
+    "breathing_amplitude": 0.02,
+    "walk_tilt_degrees": 3.0,
+    "squash_stretch_strength": 0.08
+  },
+  "voice": {
+    "language_code": "ja-JP",
+    "gemini_voice": "Kore",
+    "gemini_style": "calm, warm, gentle young Japanese female voice, polite and soothing"
+  },
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 1,
+      "fps": 4,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 4,
+      "fps": 8,
+      "loop": true
+    },
+    "cook": {
+      "file": "cook.png",
+      "frames": 2,
+      "fps": 4,
+      "loop": true
+    },
+    "eat": {
+      "file": "eat.png",
+      "frames": 2,
+      "fps": 3,
+      "loop": true
+    },
+    "study": {
+      "file": "study.png",
+      "frames": 2,
+      "fps": 2,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 2,
+      "fps": 1.5,
+      "loop": true
+    },
+    "talk": {
+      "file": "talk.png",
+      "frames": 2,
+      "fps": 5,
+      "loop": true
+    },
+    "tend_garden": {
+      "file": "tend_garden.png",
+      "frames": 2,
+      "fps": 4,
+      "loop": true
+    }
+  }
+}

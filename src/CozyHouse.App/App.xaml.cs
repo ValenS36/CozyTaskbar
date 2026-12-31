@@ -145,6 +145,8 @@ public partial class App : WpfApplication
             var clock = new SystemClock();
             _clock = clock;
             _charactersDirectory = CharacterPackScanner.GetDefaultCharactersDirectory();
+            string bundledCharactersDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Characters");
+            BundledCharacterPackSeeder.SeedMissingPacks(bundledCharactersDir, _charactersDirectory);
             _companionBondRepository.RecordInteraction(CompanionBondKind.DailyLogin, clock.Now.ToLocalTime());
             _isOnboardingPending = !ReadOnboardingShownFlag();
 

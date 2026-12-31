@@ -29,4 +29,8 @@
     <EmbeddedResource Include="Assets\Audio\*.wav" LogicalName="CozyHouse.App.Assets.Audio.%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="Assets\Characters\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
