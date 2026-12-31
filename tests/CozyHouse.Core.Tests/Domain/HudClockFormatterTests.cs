@@ -46,4 +46,28 @@ public sealed class HudClockFormatterTests
     {
         Assert.Equal(expected, HudClockFormatter.FormatCoins(balance));
     }
+
+    [Theory]
+    [InlineData(4, 59, HudTimeOfDayPhase.Night, "Malam")]
+    [InlineData(5, 0, HudTimeOfDayPhase.Morning, "Pagi")]
+    [InlineData(10, 59, HudTimeOfDayPhase.Morning, "Pagi")]
+    [InlineData(11, 0, HudTimeOfDayPhase.Day, "Siang")]
+    [InlineData(14, 59, HudTimeOfDayPhase.Day, "Siang")]
+    [InlineData(15, 0, HudTimeOfDayPhase.Evening, "Sore")]
+    [InlineData(17, 59, HudTimeOfDayPhase.Evening, "Sore")]
+    [InlineData(18, 0, HudTimeOfDayPhase.Night, "Malam")]
+    [InlineData(23, 59, HudTimeOfDayPhase.Night, "Malam")]
+    public void GetPhaseAndFormat_MapBoundaryHoursToExpectedTimeOfDay(
+        int hour,
+        int minute,
+        HudTimeOfDayPhase expectedPhase,
+        string expectedLabel)
+    {
+        var now = new DateTimeOffset(2026, 12, 31, hour, minute, 0, TimeSpan.FromHours(7));
+        HudClockSnapshot snapshot = HudClockFormatter.Format(now);
+
+        Assert.Equal(expectedPhase, HudClockFormatter.GetPhase(hour));
+        Assert.Equal(expectedPhase, snapshot.Phase);
+        Assert.Equal(expectedLabel, snapshot.PhaseLabel);
+    }
 }

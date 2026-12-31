@@ -78,6 +78,18 @@ public partial class OverlayWindow : Window
     private static readonly SolidColorBrush CreamTextBrush = CreateFrozenBrush(0xF2, 0xDE, 0xC4);
     private static readonly SolidColorBrush MutedTextBrush = CreateFrozenBrush(0xC8, 0xAE, 0x92);
     private static readonly SolidColorBrush ActiveAccentBrush = CreateFrozenBrush(0xF2, 0xC9, 0x6B);
+    private static readonly SolidColorBrush MorningIconBrush = CreateFrozenBrush(0xF6, 0xC8, 0x6E);
+    private static readonly SolidColorBrush DayIconBrush = CreateFrozenBrush(0xFF, 0xD8, 0x6B);
+    private static readonly SolidColorBrush EveningIconBrush = CreateFrozenBrush(0xF0, 0x93, 0x59);
+    private static readonly SolidColorBrush NightIconBrush = CreateFrozenBrush(0xC8, 0xD8, 0xF5);
+    private static readonly Geometry MorningSunGeometry = CreateFrozenGeometry(
+        "M 1.5,9.5 L 10.5,9.5 M 3.2,9.5 A 2.8,2.8 0 0 1 8.8,9.5 M 6,2.2 L 6,4.2 M 2.4,4.4 L 3.7,5.7 M 9.6,4.4 L 8.3,5.7");
+    private static readonly Geometry DaySunGeometry = CreateFrozenGeometry(
+        "M 6,3.5 A 2.5,2.5 0 1 1 5.99,3.5 M 6,1 L 6,2.2 M 6,9.8 L 6,11 M 1,6 L 2.2,6 M 9.8,6 L 11,6 M 2.4,2.4 L 3.3,3.3 M 8.7,8.7 L 9.6,9.6 M 9.6,2.4 L 8.7,3.3 M 3.3,8.7 L 2.4,9.6");
+    private static readonly Geometry EveningSunsetGeometry = CreateFrozenGeometry(
+        "M 1.5,8.2 L 10.5,8.2 M 3.2,8.2 A 2.8,2.8 0 0 1 8.8,8.2 M 3.2,10.2 L 8.8,10.2 M 6,2.2 L 6,3.8 M 2.6,4.2 L 3.7,5.3 M 9.4,4.2 L 8.3,5.3");
+    private static readonly Geometry NightMoonGeometry = CreateFrozenGeometry(
+        "M 7.8,1.8 A 4.3,4.3 0 1 0 10.2,8.6 A 3.4,3.4 0 1 1 7.8,1.8 Z");
     private static readonly Geometry SoundOnGeometry = CreateFrozenGeometry(
         "M 1.5,4.5 L 3.8,4.5 L 6.5,2.2 L 6.5,9.8 L 3.8,7.5 L 1.5,7.5 Z M 8.3,4.1 A 2.8,2.8 0 0 1 8.3,7.9 M 9.8,2.5 A 4.8,4.8 0 0 1 9.8,9.5");
     private static readonly Geometry SoundOffGeometry = CreateFrozenGeometry(
@@ -672,9 +684,22 @@ public partial class OverlayWindow : Window
         ApplyTabLayout(BedroomTabButton, tabFontSize, tabPadding, tabMargin);
         ApplyTabLayout(GardenTabButton, tabFontSize, tabPadding, new Thickness(0));
 
+        double leftGutter = HouseStateEngine.RoomLeftX * scale;
+        double rightGutter = (ScreenBoundsClamp.VirtualWidth - HouseStateEngine.RoomRightX) * scale;
+        double topGutter = HouseStateEngine.RoofTopY * scale;
+
+        HudBar.Margin = new Thickness(leftGutter, 0, rightGutter, 0);
+
+        double insetTop = isCompact ? 5 : 6;
+        double insetRight = isCompact ? 4 : 6;
         HamburgerButton.Width = isCompact ? 20 : 26;
         HamburgerButton.Height = isCompact ? 18 : 22;
-        HamburgerButton.Margin = isCompact ? new Thickness(0, 3, 4, 0) : new Thickness(0, 5, 6, 0);
+        HamburgerButton.Margin = new Thickness(0, topGutter + insetTop, rightGutter + insetRight, 0);
+
+        double phaseIconSize = isCompact ? 11 : 12;
+        ClockPhaseIconPath.Width = phaseIconSize;
+        ClockPhaseIconPath.Height = phaseIconSize;
+        ClockPhaseIconPath.Margin = isCompact ? new Thickness(0, 0, 3, 0) : new Thickness(0, 0, 4, 0);
 
         CoinBadgeBorder.Padding = isCompact ? new Thickness(4, 0, 4, 0) : new Thickness(6, 1, 6, 1);
         CoinBadgeBorder.Margin = isCompact ? new Thickness(0, 0, 4, 0) : new Thickness(0, 0, 6, 0);
@@ -884,9 +909,40 @@ public partial class OverlayWindow : Window
         }
 
         _lastClockMinuteKey = snapshot.MinuteKey;
+        ApplyClockPhaseIcon(snapshot.Phase);
         ClockTimeText.Text = snapshot.TimeText;
         ClockDateText.Text = snapshot.ShortDateText;
-        ClockInfoPanel.ToolTip = $"{snapshot.FullDateText} ({snapshot.TimeText}) • Seret bar untuk menggeser rumah";
+        ClockInfoPanel.ToolTip = $"{snapshot.PhaseLabel} • {snapshot.FullDateText} ({snapshot.TimeText}) • Seret bar untuk menggeser rumah";
+    }
+
+    private void ApplyClockPhaseIcon(HudTimeOfDayPhase phase)
+    {
+        switch (phase)
+        {
+            case HudTimeOfDayPhase.Morning:
+                ClockPhaseIconPath.Data = MorningSunGeometry;
+                ClockPhaseIconPath.Stroke = MorningIconBrush;
+                ClockPhaseIconPath.Fill = TransparentBrush;
+                break;
+
+            case HudTimeOfDayPhase.Day:
+                ClockPhaseIconPath.Data = DaySunGeometry;
+                ClockPhaseIconPath.Stroke = DayIconBrush;
+                ClockPhaseIconPath.Fill = TransparentBrush;
+                break;
+
+            case HudTimeOfDayPhase.Evening:
+                ClockPhaseIconPath.Data = EveningSunsetGeometry;
+                ClockPhaseIconPath.Stroke = EveningIconBrush;
+                ClockPhaseIconPath.Fill = TransparentBrush;
+                break;
+
+            default:
+                ClockPhaseIconPath.Data = NightMoonGeometry;
+                ClockPhaseIconPath.Stroke = TransparentBrush;
+                ClockPhaseIconPath.Fill = NightIconBrush;
+                break;
+        }
     }
 
     private void UpdateSoundButtonUi()
