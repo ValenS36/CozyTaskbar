@@ -8,3 +8,11 @@ data/cozyhouse.db-wal
 data/cozyhouse.db-shm
 *.log
 __pycache__/
+data/audio_cache/
+data/sfx/
+data/logs/
+data/notes/
+data/covers/
+data/characters/
+data/ai_key.bin
+data/custom_tts_key.bin

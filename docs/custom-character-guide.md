@@ -16,7 +16,11 @@ Simpan paket karakter di bawah `%AppData%\CozyTaskbarHouse\data\characters\`. Un
 ├── study.png           (opsional)
 ├── sleep.png           (opsional)
 ├── talk.png            (opsional)
-└── tend_garden.png     (opsional)
+├── tend_garden.png     (opsional)
+└── voices\             (opsional, klip .wav atau .mp3)
+    ├── greet_morning.wav
+    ├── headpat_1.wav
+    └── headpat_2.mp3
 ```
 
 ### Animasi Wajib vs Opsional (*Automatic Fallback*)
@@ -93,6 +97,18 @@ Simpan teks JSON berikut sebagai `%AppData%\CozyTaskbarHouse\data\characters\rai
       "fps": 8,
       "loop": true
     }
+  },
+  "voice": {
+    "language_code": "ja-JP",
+    "gemini_voice": "Kore",
+    "gemini_style": "calm, warm, gentle young Japanese female voice",
+    "clips": {
+      "greet_morning": "voices/greet_morning.wav",
+      "headpat": [
+        "voices/headpat_1.wav",
+        "voices/headpat_2.mp3"
+      ]
+    }
   }
 }
 ```
@@ -107,8 +123,10 @@ Saat aplikasi memindai folder `%AppData%\CozyTaskbarHouse\data\characters\`, beb
 - **Ukuran frame (`frame_width` dan `frame_height`):** masing-masing harus berada di rentang `32` sampai `512` piksel. Ukuran `64x64` direkomendasikan agar detail wajah dan rambut tetap bersih saat diskalakan ke ruang rumah virtual.
 - **Format JSON:** `schema_version` harus `1`, ukuran berkas maksimal 256 KB, serta tidak boleh ada komentar atau koma gantung (*trailing comma*).
 - **Orientasi dan jangkar:** `facing_default` bernilai `"right"` atau `"left"`, sedangkan `anchor_y` harus lebih besar dari `0` hingga maksimal `1.5`.
+- **Skala target virtual:** frame dengan `frame_height > 32` diskalakan otomatis ke tinggi target `ScaledTargetHeight = 72 px` di kanvas virtual (contoh: frame `64x64` dirender sekitar `72x72` piksel virtual).
+- **Perilaku `nearest_neighbor`:** saat `nearest_neighbor: true`, renderer memakai `SKFilterMode.Nearest` tanpa mipmap, membulatkan ukuran gambar, offset, dan posisi horizontal (`posX`) ke piksel integer, serta menonaktifkan efek fraksional napas (*breathing*), kemiringan jalan (*walk tilt*), dan *squash/stretch*. Efek *click hop* tetap dipertahankan berupa lonjakan integer 1 sampai 3 piksel ke atas saat diklik atau dielus (kecuali saat tidur di ranjang). Saat `nearest_neighbor: false`, renderer memakai `SKFilterMode.Linear` dan mengaktifkan gerak prosedural fraksional.
 - **Format dan ukuran *sprite sheet*:** semua gambar harus berformat PNG asli dengan lebar minimal `frame_width * frames` dan tinggi minimal `frame_height`. Saat dimuat oleh renderer, ukuran maksimal satu berkas *sprite sheet* dibatasi `4096x4096` piksel (maksimal `16.777.216` piksel).
-- **Keamanan jalur file:** nama file animasi harus berupa jalur relatif di dalam folder paket karakter. Jalur absolut, `..`, karakter `:`, nama perangkat Windows, maupun symlink/*reparse point* akan ditolak.
+- **Keamanan jalur file:** nama file animasi dan klip suara harus berupa jalur relatif di dalam folder paket karakter. Jalur absolut, `..`, karakter `:`, nama perangkat Windows, maupun symlink/*reparse point* akan ditolak.
 
 ## 4. Menyiapkan Aset dengan `pixel_normalize.py`
 
@@ -153,6 +171,49 @@ Setelah menormalisasi gambar dengan skrip, luangkan sekitar lima menit di **Libr
 
 1. **Posisi telapak kaki:** pastikan kaki menyentuh posisi vertikal yang sama di tiap frame (sekitar 2 hingga 3 piksel dari tepi bawah kanvas `64x64`) supaya cocok dengan `anchor_y: 0.96` dan tidak tampak melayang di atas bayangan lantai.
 2. **Piksel liar (*stray pixels*):** hapus titik 1 piksel yang tersisa di latar transparan akibat sisa *downscale*.
-3. **Keterbacaan wajah dan poni:** karena karakter diskalakan ke tinggi sekitar 30 piksel di jendela rumah virtual, rapikan mata (minimal 2 hingga 3 piksel tinggi) dan kontras rambut agar ekspresinya tetap jelas.
+3. **Keterbacaan wajah dan poni:** karena karakter diskalakan ke tinggi virtual `ScaledTargetHeight = 72 px` di jendela rumah virtual, rapikan mata dan kontras rambut agar ekspresinya tetap jelas saat dirender di atas lantai ruangan.
 4. **Sambungan outline `#1E1310`:** periksa tepi bahu, ujung rambut, dan lipatan baju; tambahkan atau rapikan 1 piksel outline jika ada bagian yang putus di sudut.
 5. **Kesejajaran animasi:** untuk *sprite sheet* multi-frame, aktifkan *onion skin* agar tinggi kepala dan lebar bahu antar frame tetap konsisten sebelum mengekspor ulang ke format PNG.
+
+## 6. Konfigurasi Suara & Klip Audio (`voice` dan `voices/`)
+
+Paket karakter dapat menyertakan suara lokal (`.wav` atau `.mp3`) serta pengaturan suara TTS dinamis melalui blok opsional `voice` di `character.json`.
+
+### Kolom Blok `voice`
+
+- **`language_code`:** kode bahasa opsional untuk sintesis TTS Gemini (contoh: `"ja-JP"`, `"id-ID"`).
+- **`gemini_voice`:** nama suara bawaan Gemini TTS (contoh: `"Kore"`) atau ID suara hasil Gemini Voice Design.
+- **`gemini_style`:** arahan gaya bicara opsional untuk prompt sintesis TTS.
+- **`clips`:** objek pemetaan dari *cue key* ke jalur file relatif berupa satu string (`"voices/greet_morning.wav"`) atau array string (`["voices/headpat_1.wav", "voices/headpat_2.mp3"]`). Jalur file yang mencoba keluar dari folder paket atau melewati symlink/*reparse point* menolak seluruh paket. Jika file hilang atau header audio rusak, `CharacterPackValidator` mencatat peringatan dan melewati klip tersebut.
+- **`subtitles` (opsional, belum diparse saat ini):** skema `CharacterPackValidator` saat ini hanya membaca `language_code`, `gemini_voice`, `gemini_style`, dan `clips`. Properti tambahan seperti `subtitles` diabaikan tanpa error oleh parser JSON.
+
+### Penemuan Otomatis di Folder `voices/`
+
+Selain entri eksplisit pada `voice.clips`, `CharacterPackValidator` otomatis memindai folder `voices/` di dalam folder paket karakter (dilewati jika folder berupa symlink/*reparse point* atau tidak dapat diakses):
+
+- Hanya file `.wav` dan `.mp3` yang nama dasarnya (tanpa ekstensi) cocok dengan salah satu `VoiceCueKeys` yang dimuat.
+- **Varian bernomor** didukung dengan akhiran `_<angka>`, misalnya `headpat_1.wav`, `headpat_2.mp3`, atau `greet_morning_02.wav`.
+- Klip hasil `voice.clips` dan hasil pemindaian otomatis digabung, dideduplikasi per cue, diurutkan, lalu diputar bergiliran (*round-robin*).
+- File symlink/*reparse point* di dalam `voices/` dan file di luar batas folder paket dilewati.
+
+### Aturan Validasi File WAV dan MP3
+
+Setiap klip audio diperiksa oleh `CharacterPackValidator.TryValidateAudioClipFile`:
+
+- **Ekstensi:** `.wav` atau `.mp3` (tidak peka huruf besar/kecil).
+- **Ukuran file:** minimal `12` byte dan maksimal `5 MB` (`5.242.880` byte).
+- **Header `.wav`:** byte `0..3` harus `RIFF` dan byte `8..11` harus `WAVE`.
+- **Header `.mp3`:** byte `0..2` harus `ID3`, atau dua byte pertama memiliki penanda sinkronisasi frame MPEG (`byte[0] == 0xFF` dan `(byte[1] & 0xE0) == 0xE0`).
+- Klip yang gagal validasi dicatat sebagai peringatan dan dilewati tanpa menolak paket karakter.
+
+### Daftar 23 `VoiceCueKeys` Kanonis
+
+Berikut seluruh 23 kunci cue yang dikenali oleh `VoiceCueKeys` (termasuk cue Phase B dan kunjungan teman):
+
+| Kategori | Cue Key |
+|---|---|
+| Sapaan waktu | `greet_morning`, `greet_afternoon`, `greet_evening`, `greet_night` |
+| Interaksi dan aktivitas | `headpat`, `click`, `cook`, `eat`, `study`, `sleep`, `tend_garden` |
+| Timer, tugas, dan toko | `pomodoro_start`, `pomodoro_done`, `break_done`, `task_reward`, `shop_buy`, `decor_placed` |
+| Idle dan siklus aplikasi | `idle_hum`, `idle_chat`, `app_startup`, `app_goodbye` |
+| Sosial (Fase 2) | `friend_visit_in`, `friend_visit_out` |

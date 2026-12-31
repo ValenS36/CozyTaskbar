@@ -1,7 +1,7 @@
 # Dokumen Desain: Cozy Taskbar House
 
 **Tanggal:** 27 Desember 2026  
-**Status:** Draft untuk review pengguna  
+**Status:** Implemented (Fase 1 / M1-M4)  
 **Platform target:** Windows 10/11 (Fase 1)  
 **Stack utama:** C# / .NET 9, WPF, SkiaSharp 2D, SQLite  
 
@@ -442,3 +442,15 @@ Setiap milestone diakhiri dengan **titik review bersama pengguna** (demo hasil j
 | **M5 (Fase 2): Fitur Online** | Implementasi backend ringan untuk `ISocialSyncService`, akun sederhana & *friend code*, *friendlist*, kunjungan *room snapshot* teman, fitur karakter mampir dengan fallback avatar aman. | Dua pengguna dapat saling mengunjungi rumah dan mengirim karakter mampir dengan aman. | Review desain protokol backend, aturan privasi/keamanan, dan *user flow* sosial sebelum eksekusi M5. |
 
 **Target distribusi Fase 1 *(usulan desain)*:** Milestone M1 sampai M4 dibangun sebagai *framework-dependent build* `win-x64` untuk pengujian lokal (menghemat ukuran file karena `.NET 9` sudah terpasang di mesin pengembangan). Opsi paket portabel *self-contained* untuk dibagikan ke teman disiapkan saat memasuki uji coba sosial pada akhir M4 atau awal M5.
+
+---
+
+## 12. Implemented Delta (Post-M4)
+
+Bagian ini merangkum perubahan yang sudah diimplementasikan setelah baseline M1 sampai M4 di atas:
+
+- **Lapisan audio, suara karakter, SFX prosedural, dan TTS dinamis:** `AudioModels.cs` mendefinisikan 23 `VoiceCueKeys` kanonis (termasuk cue Phase B `app_startup`, `app_goodbye`, `pomodoro_start`, `shop_buy`, `idle_hum`, `idle_chat`, serta cue sosial `friend_visit_in` dan `friend_visit_out`). `HouseAudioService` memutar klip suara lokal dari blok `voice` dan folder `voices/` (`.wav`/`.mp3` dengan validasi header dan varian bernomor `_1`, `_2`) serta 7 file WAV prosedural dari `ProceduralSfxGenerator` (16-bit 22050 Hz mono di `data/sfx/`). `TtsClientService` menyediakan sintesis TTS dinamis (Gemini 3.8 TTS dan endpoint HTTP kustom), Gemini Voice Design, serta cache disk terbatas di `data/audio_cache/` (maksimal 25 file).
+- **Plate ruangan Opsi A (`322 × 96 px`, `FloorY = 103`):** Lima plate PNG tertanam di `src/CozyHouse.App/Assets/Rooms/` (`kitchen.png`, `kitchen_eat.png`, `living.png`, `bedroom.png`, `garden.png`) masing-masing berukuran `322 × 96 px`, digambar di dalam outline 1 px `[RoomLeftX..RoomRightX) × [RoofTopY..Height)` (`[8..332) × [12..110)`). Konstanta lantai karakter berada di `HouseStateEngine.FloorY = 103`. Karakter kustom dengan `frame_height > 32` diskalakan ke `ScaledTargetHeight = 72 px`, dan opsi `nearest_neighbor: true` menonaktifkan gerak fraksional napas/tilt/squash sambil mempertahankan *click hop* integer 1 sampai 3 px.
+- **System Tray Win32 murni:** `TrayIconController` mendaftarkan ikon tray dan menu konteks memakai P/Invoke `Shell_NotifyIconW` serta `ContextMenu` WPF tanpa dependensi WinForms atau GDI+ terkelola.
+- **HUD overlay terbaru:** Tombol alat (Mode Interaktif, Suara Karakter, Fokus & Tugas, Chat AI, Shop, Dekorasi, Pengaturan, Sembunyikan ke Tray) dipindah ke tombol dan popup menu hamburger kanan atas (`HamburgerButton` dan `HamburgerPopup`). Bar bawah setinggi 28 px menampilkan 4 tab ruangan di kiri serta lencana saldo koin dan jam/tanggal lokal Indonesia di kanan dengan ikon fase waktu dari `HudClockFormatter` (Pagi 05-10, Siang 11-14, Sore 15-17, Malam 18-04).
+- **Penyimpanan rahasia DPAPI (`data/ai_key.bin`):** `DpapiSecretStore` mengenkripsi API key Cloud AI melalui `crypt32.dll` DPAPI lingkup `CurrentUser` di `%AppData%\CozyTaskbarHouse\data\ai_key.bin` dengan penulisan atomik via file temporer dan penghapusan buffer plaintext dari memori (`CryptographicOperations.ZeroMemory`).
