@@ -185,7 +185,7 @@ Paket karakter dapat menyertakan suara lokal (`.wav` atau `.mp3`) serta pengatur
 - **`gemini_voice`:** nama suara bawaan Gemini TTS (contoh: `"Kore"`) atau ID suara hasil Gemini Voice Design.
 - **`gemini_style`:** arahan gaya bicara opsional untuk prompt sintesis TTS.
 - **`clips`:** objek pemetaan dari *cue key* ke jalur file relatif berupa satu string (`"voices/greet_morning.wav"`) atau array string (`["voices/headpat_1.wav", "voices/headpat_2.mp3"]`). Jalur file yang mencoba keluar dari folder paket atau melewati symlink/*reparse point* menolak seluruh paket. Jika file hilang atau header audio rusak, `CharacterPackValidator` mencatat peringatan dan melewati klip tersebut.
-- **`subtitles` (opsional, belum diparse saat ini):** skema `CharacterPackValidator` saat ini hanya membaca `language_code`, `gemini_voice`, `gemini_style`, dan `clips`. Properti tambahan seperti `subtitles` diabaikan tanpa error oleh parser JSON.
+- **`subtitles` (opsional):** objek pemetaan string dari *cue key* atau nama klip (misalnya `"greet_morning_1"`) ke teks subtitle singkat. `CharacterPackValidator` memangkas spasi berlebih, membatasi panjang maksimal 120 karakter (dengan peringatan jika dipotong), dan mencatat peringatan lalu melewati entri non-string.
 
 ### Penemuan Otomatis di Folder `voices/`
 

@@ -137,12 +137,9 @@ public partial class App : WpfApplication
                 _aiSettings);
 
             int scale = ScreenBoundsClamp.NormalizeScale(loadedSettings.Scale);
-            Rect workAreaRect = SystemParameters.WorkArea;
-            var workArea = new ScreenRect(
-                workAreaRect.Left,
-                workAreaRect.Top,
-                workAreaRect.Width,
-                workAreaRect.Height);
+            ScreenRect workArea = loadedSettings.HasSavedPosition
+                ? MonitorWorkAreaHelper.GetWorkAreaForPoint(loadedSettings.WindowX, loadedSettings.WindowY)
+                : MonitorWorkAreaHelper.GetPrimaryWorkArea();
 
             ScreenPoint initialPosition = loadedSettings.HasSavedPosition
                 ? ScreenBoundsClamp.ClampToWorkArea(
