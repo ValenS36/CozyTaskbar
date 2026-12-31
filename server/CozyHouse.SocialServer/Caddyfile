@@ -1,0 +1,22 @@
+# Ganti social.example.com dengan domain Anda yang sudah diarahkan ke IP VPS.
+social.example.com {
+    encode gzip
+
+    request_body {
+        max_size 16KB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    reverse_proxy social-server:8080 {
+        health_uri /health
+        health_interval 30s
+        health_timeout 5s
+    }
+}

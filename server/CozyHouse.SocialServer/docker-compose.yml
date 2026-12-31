@@ -1,0 +1,42 @@
+services:
+  social-server:
+    build:
+      context: ../..
+      dockerfile: server/CozyHouse.SocialServer/Dockerfile
+    container_name: cozyhouse-social
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      COZYHOUSE_DB_PATH: /data/social.db
+    volumes:
+      - social_data:/data
+    ports:
+      - "127.0.0.1:8088:8080"
+    cpus: "1.0"
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: cozyhouse-caddy
+    restart: unless-stopped
+    depends_on:
+      - social-server
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    cpus: "0.5"
+    mem_limit: 256m
+
+volumes:
+  social_data:
+  caddy_data:
+  caddy_config:

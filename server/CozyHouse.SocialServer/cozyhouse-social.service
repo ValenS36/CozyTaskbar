@@ -1,0 +1,34 @@
+[Unit]
+Description=CozyHouse Social Minimal API Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cozyhouse
+Group=cozyhouse
+WorkingDirectory=/opt/cozyhouse-social
+ExecStart=/usr/bin/dotnet /opt/cozyhouse-social/CozyHouse.SocialServer.dll
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:8088
+Environment=COZYHOUSE_DB_PATH=/var/lib/cozyhouse-social/social.db
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_GCHeapHardLimit=0x10000000
+
+Restart=on-failure
+RestartSec=5
+
+MemoryMax=512M
+CPUQuota=100%
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/cozyhouse-social
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

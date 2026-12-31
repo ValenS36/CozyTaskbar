@@ -1,0 +1,429 @@
+<Window x:Class="CozyHouse.App.Social.FriendsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Teman &amp; Kunjungan"
+        Width="520"
+        Height="660"
+        MinWidth="460"
+        MinHeight="520"
+        ShowInTaskbar="True"
+        WindowStartupLocation="CenterScreen"
+        Background="#2B1B17"
+        Foreground="#F2DEC4"
+        FontFamily="Segoe UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/CozyHouse.App;component/Productivity/CozyToolTheme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <Style x:Key="SectionCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{StaticResource CozySurfaceBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource CozyBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="12,10" />
+                <Setter Property="Margin" Value="0,0,0,10" />
+            </Style>
+
+            <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{StaticResource CozyAccentBrush}" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+            </Style>
+
+            <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="Foreground" Value="{StaticResource CozyMutedTextBrush}" />
+                <Setter Property="Margin" Value="0,0,0,3" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Margin="12,10,12,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="2,0,2,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="Teman &amp; Kunjungan"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource CozyTextBrush}" />
+                <TextBlock Text="Sinkronisasi ruangan opsional (opt-in) melalui server HTTPS pribadi."
+                           FontSize="11"
+                           Foreground="{StaticResource CozyMutedTextBrush}"
+                           Margin="0,2,0,0" />
+            </StackPanel>
+            <Border x:Name="OnlineBadgeBorder"
+                    Grid.Column="1"
+                    Background="{StaticResource CozyBackgroundBrush}"
+                    BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="9"
+                    Padding="9,3"
+                    VerticalAlignment="Center">
+                <TextBlock x:Name="OnlineBadgeText"
+                           Text="Offline"
+                           FontSize="10"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource CozyMutedTextBrush}" />
+            </Border>
+        </Grid>
+
+        <!-- Scrollable body -->
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Margin="0,0,0,8"
+                      Padding="0,0,2,0">
+            <StackPanel>
+                <!-- 1. Pengaturan Online & Privasi -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Koneksi &amp; Privasi"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <CheckBox x:Name="OnlineEnabledCheckBox"
+                                  Content="Aktifkan mode online (opt-in)"
+                                  Style="{StaticResource CozyCheckBoxStyle}"
+                                  Margin="0,0,0,6" />
+
+                        <TextBlock Text="URL Server VPS (wajib https:// di luar localhost)"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <TextBox x:Name="ServerUrlTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 Margin="0,0,0,8" />
+
+                        <CheckBox x:Name="HideLiveActivityCheckBox"
+                                  Content="Sembunyikan aktivitas langsung"
+                                  Style="{StaticResource CozyCheckBoxStyle}"
+                                  Margin="0,0,0,8" />
+
+                        <WrapPanel>
+                            <Button x:Name="SaveSettingsButton"
+                                    Content="Simpan Pengaturan"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,6,4"
+                                    Click="SaveSettingsButton_Click" />
+                            <Button x:Name="RefreshAllButton"
+                                    Content="Muat Ulang"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Margin="0,0,0,4"
+                                    Click="RefreshAllButton_Click" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 2. Profil & Kode Teman -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Profil Saya"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock Text="Handle (2-24 karakter: huruf, angka, - atau _)"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="HandleTextBox"
+                                     Grid.Column="0"
+                                     Style="{StaticResource CozyTextBoxStyle}"
+                                     MaxLength="24" />
+                            <Button x:Name="RegisterProfileButton"
+                                    Grid.Column="2"
+                                    Content="Daftar"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="12,4"
+                                    Click="RegisterProfileButton_Click" />
+                        </Grid>
+
+                        <TextBlock Text="Kode Teman"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="FriendCodeTextBox"
+                                     Grid.Column="0"
+                                     Style="{StaticResource CozyTextBoxStyle}"
+                                     IsReadOnly="True"
+                                     Foreground="{StaticResource CozyAccentBrush}"
+                                     FontWeight="SemiBold" />
+                            <Button x:Name="CopyFriendCodeButton"
+                                    Grid.Column="2"
+                                    Content="Salin"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Click="CopyFriendCodeButton_Click" />
+                            <Button x:Name="RotateFriendCodeButton"
+                                    Grid.Column="4"
+                                    Content="Rotasi"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,4"
+                                    Click="RotateFriendCodeButton_Click" />
+                        </Grid>
+
+                        <Button x:Name="UploadSnapshotButton"
+                                Content="Bagikan Snapshot Ruangan Saya"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                HorizontalAlignment="Left"
+                                Padding="10,4"
+                                Click="UploadSnapshotButton_Click" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. Tambah Teman & Catatan Kunjungan -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Tambah Teman &amp; Catatan Kunjungan"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock Text="Kode teman yang ingin ditambahkan"
+                                   Style="{StaticResource FieldLabelStyle}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="AddFriendCodeTextBox"
+                                     Grid.Column="0"
+                                     Style="{StaticResource CozyTextBoxStyle}"
+                                     MaxLength="24" />
+                            <Button x:Name="AddFriendButton"
+                                    Grid.Column="2"
+                                    Content="Tambah"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="12,4"
+                                    Click="AddFriendButton_Click" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Catatan saat mengirim kunjungan (opsional)"
+                                       FontSize="11"
+                                       Foreground="{StaticResource CozyMutedTextBrush}" />
+                            <TextBlock x:Name="VisitNoteCountText"
+                                       Grid.Column="1"
+                                       Text="0/60"
+                                       FontSize="10.5"
+                                       Foreground="{StaticResource CozyMutedTextBrush}" />
+                        </Grid>
+                        <TextBox x:Name="VisitNoteTextBox"
+                                 Style="{StaticResource CozyTextBoxStyle}"
+                                 MaxLength="60"
+                                 TextChanged="VisitNoteTextBox_TextChanged" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. Daftar Teman -->
+                <Border Style="{StaticResource SectionCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Daftar Teman"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock x:Name="EmptyFriendsText"
+                                   Text="Belum ada teman tersimpan."
+                                   FontSize="11"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   Margin="0,0,0,4" />
+
+                        <ListBox x:Name="FriendsListBox"
+                                 Style="{StaticResource CozyListBoxStyle}"
+                                 MaxHeight="190">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,1">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid Grid.Row="0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Handle}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource CozyTextBrush}" />
+                                                <TextBlock Text="{Binding FriendCodeLabel}"
+                                                           FontSize="10.5"
+                                                           Foreground="{StaticResource CozyMutedTextBrush}"
+                                                           Margin="6,1,0,0" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding StatusLabel}"
+                                                       FontSize="10.5"
+                                                       Foreground="{StaticResource CozyAccentBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <WrapPanel Grid.Row="1" Margin="0,5,0,0">
+                                            <Button Content="Terima"
+                                                    Tag="{Binding FriendCode}"
+                                                    Style="{StaticResource PrimaryButtonStyle}"
+                                                    FontSize="10.5"
+                                                    Padding="8,2"
+                                                    Margin="0,0,5,2"
+                                                    Visibility="{Binding AcceptVisibility}"
+                                                    Click="AcceptFriendButton_Click" />
+                                            <Button Content="Lihat Ruang"
+                                                    Tag="{Binding FriendCode}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    FontSize="10.5"
+                                                    Padding="8,2"
+                                                    Margin="0,0,5,2"
+                                                    Visibility="{Binding AcceptedActionsVisibility}"
+                                                    Click="VisitRoomButton_Click" />
+                                            <Button Content="Kirim Kunjungan"
+                                                    Tag="{Binding FriendCode}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    FontSize="10.5"
+                                                    Padding="8,2"
+                                                    Margin="0,0,5,2"
+                                                    Visibility="{Binding AcceptedActionsVisibility}"
+                                                    Click="SendVisitButton_Click" />
+                                            <Button Content="Blokir"
+                                                    Tag="{Binding FriendCode}"
+                                                    Style="{StaticResource DangerButtonStyle}"
+                                                    FontSize="10.5"
+                                                    Padding="8,2"
+                                                    Margin="0,0,0,2"
+                                                    Visibility="{Binding BlockVisibility}"
+                                                    Click="BlockFriendButton_Click" />
+                                        </WrapPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+
+                <!-- 5. Kunjungan Masuk -->
+                <Border Style="{StaticResource SectionCardStyle}"
+                        Margin="0,0,0,2">
+                    <StackPanel>
+                        <TextBlock Text="Kunjungan Masuk"
+                                   Style="{StaticResource SectionTitleStyle}" />
+
+                        <TextBlock x:Name="EmptyVisitsText"
+                                   Text="Belum ada kunjungan baru."
+                                   FontSize="11"
+                                   Foreground="{StaticResource CozyMutedTextBrush}"
+                                   Margin="0,0,0,4" />
+
+                        <ListBox x:Name="IncomingVisitsListBox"
+                                 Style="{StaticResource CozyListBoxStyle}"
+                                 MaxHeight="160">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                            <TextBlock Text="{Binding Header}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource CozyTextBrush}" />
+                                            <TextBlock Text="{Binding NoteLine}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource CozyMutedTextBrush}"
+                                                       TextWrapping="Wrap"
+                                                       Visibility="{Binding NoteVisibility}"
+                                                       Margin="0,1,0,0" />
+                                            <TextBlock Text="{Binding TimeLabel}"
+                                                       FontSize="10"
+                                                       Foreground="{StaticResource CozyDisabledTextBrush}"
+                                                       Margin="0,2,0,0" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Content="Tandai"
+                                                Tag="{Binding VisitId}"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                FontSize="10.5"
+                                                Padding="8,3"
+                                                VerticalAlignment="Center"
+                                                Click="AcknowledgeVisitButton_Click" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Status banner -->
+        <Border x:Name="StatusBannerBorder"
+                Grid.Row="2"
+                Background="{StaticResource CozyBackgroundBrush}"
+                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="9,6"
+                Margin="0,0,0,8"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusBannerText"
+                           Grid.Column="0"
+                           FontSize="11.5"
+                           Foreground="{StaticResource CozyTextBrush}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center"
+                           Margin="0,0,6,0" />
+                <Button Grid.Column="1"
+                        Content="Tutup"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        FontSize="10.5"
+                        Padding="6,2"
+                        VerticalAlignment="Center"
+                        Click="DismissBannerButton_Click" />
+            </Grid>
+        </Border>
+
+        <!-- Footer -->
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="Tutup"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    IsCancel="True"
+                    Padding="14,6"
+                    Click="CloseButton_Click" />
+        </StackPanel>
+    </Grid>
+</Window>
