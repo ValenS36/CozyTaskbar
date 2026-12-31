@@ -398,8 +398,8 @@ public partial class ShopAndDecorWindow : Window
             Style = SKPaintStyle.Fill
         };
 
-        canvas.Clear(SKColors.Transparent);
-        PlaceholderDecorRenderer.DrawPlacedDecor(canvas, paint, dummyPlaced, dummySlot);
+        canvas.Clear(new SKColor(0x3B, 0x28, 0x20));
+        DecorSpriteRenderer.DrawPlacedDecor(canvas, paint, dummyPlaced, dummySlot);
 
         byte[] pixels = bitmap.GetPixelSpan().ToArray();
         BitmapSource source = BitmapSource.Create(

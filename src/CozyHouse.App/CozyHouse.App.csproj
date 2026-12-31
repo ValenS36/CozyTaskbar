@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AppIcon\cozy_house.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,6 +24,9 @@
     <EmbeddedResource Include="Assets\Rooms\living.png" LogicalName="CozyHouse.App.Assets.Rooms.living.png" />
     <EmbeddedResource Include="Assets\Rooms\bedroom.png" LogicalName="CozyHouse.App.Assets.Rooms.bedroom.png" />
     <EmbeddedResource Include="Assets\Rooms\garden.png" LogicalName="CozyHouse.App.Assets.Rooms.garden.png" />
+    <EmbeddedResource Include="Assets\Decor\*.png" LogicalName="CozyHouse.App.Assets.Decor.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\AppIcon\cozy_house.ico" LogicalName="CozyHouse.App.Assets.AppIcon.cozy_house.ico" />
+    <EmbeddedResource Include="Assets\Audio\*.wav" LogicalName="CozyHouse.App.Assets.Audio.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>
