@@ -49,6 +49,8 @@ public sealed class StudyTimerService(
 
     public static IReadOnlyList<StudyPreset> Presets => PresetList;
 
+    public event EventHandler<StudyTechnique>? FocusStarted;
+
     public event EventHandler<StudySessionRecord>? FocusCompleted;
 
     public event EventHandler? BreakCompleted;
@@ -76,6 +78,7 @@ public sealed class StudyTimerService(
         _phase = StudyPhase.Focus;
 
         _setCharacterFocusMode(true);
+        FocusStarted?.Invoke(this, _technique);
     }
 
     public void Pause()

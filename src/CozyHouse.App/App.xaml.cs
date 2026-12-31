@@ -64,7 +64,10 @@ public partial class App : WpfApplication
     private IClock? _clock;
     private string? _coversDirectory;
     private DispatcherTimer? _focusTickTimer;
+    private DispatcherTimer? _startupGreetingTimer;
+    private DispatcherTimer? _goodbyeTimeoutTimer;
     private readonly Dictionary<RoomId, int> _placedDecorCountsByRoom = new();
+    private bool _isGoodbyeExiting;
     private bool _cleanedUp;
 
     static App()
@@ -177,6 +180,7 @@ public partial class App : WpfApplication
             _toolWindowManager = new ToolWindowManager();
 
             _economyAndTaskService.CoinsAwarded += OnTaskCoinsAwarded;
+            _studyTimerService.FocusStarted += OnStudyFocusStarted;
             _studyTimerService.FocusCompleted += OnStudyFocusCompleted;
             _studyTimerService.BreakCompleted += OnStudyBreakCompleted;
 
@@ -209,6 +213,7 @@ public partial class App : WpfApplication
             _overlayWindow.ToolRequested += OnToolRequested;
             _overlayWindow.SoundToggleRequested += OnOverlaySoundToggleRequested;
             _overlayWindow.VoiceCueTriggered += OnOverlayVoiceCueTriggered;
+            _overlayWindow.UiClickSfxRequested += OnOverlayUiClickSfxRequested;
 
             _focusTickTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
             {
@@ -219,6 +224,13 @@ public partial class App : WpfApplication
 
             MainWindow = _overlayWindow;
             _overlayWindow.Show();
+
+            _startupGreetingTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(600)
+            };
+            _startupGreetingTimer.Tick += OnStartupGreetingTimerTick;
+            _startupGreetingTimer.Start();
         }
         catch
         {
@@ -275,6 +287,12 @@ public partial class App : WpfApplication
             }
         });
 
+        RunCleanupSafe("stop startup and goodbye timers", () =>
+        {
+            StopStartupGreetingTimer();
+            StopGoodbyeTimeoutTimer();
+        });
+
         RunCleanupSafe("detach economy task events", () =>
         {
             if (_economyAndTaskService is not null)
@@ -288,6 +306,7 @@ public partial class App : WpfApplication
         {
             if (_studyTimerService is not null)
             {
+                _studyTimerService.FocusStarted -= OnStudyFocusStarted;
                 _studyTimerService.FocusCompleted -= OnStudyFocusCompleted;
                 _studyTimerService.BreakCompleted -= OnStudyBreakCompleted;
                 _studyTimerService = null;
@@ -301,6 +320,7 @@ public partial class App : WpfApplication
                 _overlayWindow.ToolRequested -= OnToolRequested;
                 _overlayWindow.SoundToggleRequested -= OnOverlaySoundToggleRequested;
                 _overlayWindow.VoiceCueTriggered -= OnOverlayVoiceCueTriggered;
+                _overlayWindow.UiClickSfxRequested -= OnOverlayUiClickSfxRequested;
             }
         });
 
@@ -403,6 +423,58 @@ public partial class App : WpfApplication
 
     private void OnFocusTimerTick(object? sender, EventArgs e) =>
         _studyTimerService?.Tick();
+
+    private void OnStartupGreetingTimerTick(object? sender, EventArgs e)
+    {
+        StopStartupGreetingTimer();
+        _overlayWindow?.ShowNotificationBubble("Selamat datang kembali~");
+        _audioService?.PlayCue(VoiceCueKind.AppStartup);
+    }
+
+    private void StopStartupGreetingTimer()
+    {
+        if (_startupGreetingTimer is not null)
+        {
+            _startupGreetingTimer.Stop();
+            _startupGreetingTimer.Tick -= OnStartupGreetingTimerTick;
+            _startupGreetingTimer = null;
+        }
+    }
+
+    private void StopGoodbyeTimeoutTimer()
+    {
+        if (_goodbyeTimeoutTimer is not null)
+        {
+            _goodbyeTimeoutTimer.Stop();
+            _goodbyeTimeoutTimer.Tick -= OnGoodbyeTimeoutTick;
+            _goodbyeTimeoutTimer = null;
+        }
+    }
+
+    private void OnGoodbyeTimeoutTick(object? sender, EventArgs e) => CompleteGoodbyeShutdown();
+
+    private void CompleteGoodbyeShutdown()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(CompleteGoodbyeShutdown);
+            return;
+        }
+
+        if (_cleanedUp)
+        {
+            return;
+        }
+
+        StopGoodbyeTimeoutTimer();
+        Shutdown();
+    }
+
+    private void OnStudyFocusStarted(object? sender, StudyTechnique technique)
+    {
+        _overlayWindow?.ShowNotificationBubble("Ayo mulai sesi fokus!");
+        _audioService?.PlayCue(VoiceCueKind.PomodoroStart);
+    }
 
     private void OnStudyFocusCompleted(object? sender, StudySessionRecord record)
     {
@@ -627,6 +699,9 @@ public partial class App : WpfApplication
     private void OnOverlayVoiceCueTriggered(object? sender, VoiceCueKind cue) =>
         _audioService?.PlayCue(cue);
 
+    private void OnOverlayUiClickSfxRequested(object? sender, EventArgs e) =>
+        _audioService?.PlayUiClickSfx();
+
     private void OpenSettingsWindow()
     {
         if (_toolWindowManager is null ||
@@ -690,6 +765,7 @@ public partial class App : WpfApplication
         DetachShopDecorWindowEvents();
         _openShopDecorWindow = window;
         _openShopDecorClosedHandler = (_, _) => DetachShopDecorWindowEvents();
+        window.ItemPurchased += OnShopItemPurchased;
         window.Closed += _openShopDecorClosedHandler;
     }
 
@@ -705,10 +781,17 @@ public partial class App : WpfApplication
         _openShopDecorWindow = null;
         _openShopDecorClosedHandler = null;
 
+        window.ItemPurchased -= OnShopItemPurchased;
         if (closedHandler is not null)
         {
             window.Closed -= closedHandler;
         }
+    }
+
+    private void OnShopItemPurchased(object? sender, ShopItem item)
+    {
+        _overlayWindow?.TriggerCharacterCelebration($"Yey! {item.Name} dibeli!");
+        _audioService?.PlayCue(VoiceCueKind.ShopBuy);
     }
 
     private void OnRoomDecorChanged(RoomId room)
@@ -887,6 +970,13 @@ public partial class App : WpfApplication
 
     private void OnExitRequested(object? sender, EventArgs e)
     {
+        if (_isGoodbyeExiting)
+        {
+            StopGoodbyeTimeoutTimer();
+            Shutdown();
+            return;
+        }
+
         if (_toolWindowManager is not null && _toolWindowManager.OpenCount > 0)
         {
             if (!_toolWindowManager.TryCloseKey("notes"))
@@ -899,6 +989,19 @@ public partial class App : WpfApplication
             {
                 return;
             }
+        }
+
+        if (_audioService is not null && _audioService.PlayVoiceCueWithCompletedCallback(VoiceCueKind.AppGoodbye, CompleteGoodbyeShutdown))
+        {
+            _isGoodbyeExiting = true;
+            _overlayWindow?.ShowNotificationBubble("Sampai jumpa nanti~");
+            _goodbyeTimeoutTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(6)
+            };
+            _goodbyeTimeoutTimer.Tick += OnGoodbyeTimeoutTick;
+            _goodbyeTimeoutTimer.Start();
+            return;
         }
 
         Shutdown();

@@ -8,6 +8,8 @@ using CozyHouse.Core.Ai;
 using CozyHouse.Core.Characters;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Persistence;
+using CozyHouse.Core.Productivity;
+using CozyHouse.Core.Simulation;
 using Xunit;
 
 namespace CozyHouse.Core.Tests.Audio;
@@ -333,6 +335,110 @@ public sealed class AudioAndTtsTests : IDisposable
         Assert.Contains("\"type\":\"prompted\"", capturedBody, StringComparison.Ordinal);
         Assert.Contains("\"language_code\":\"ja-JP\"", capturedBody, StringComparison.Ordinal);
         Assert.Contains("\"store\":true", capturedBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void VoiceCueKeys_SupportsAll23CanonicalKeysAndPhaseBNumberedVariants()
+    {
+        Assert.Equal(23, VoiceCueKeys.AllKeys.Count);
+
+        (string Key, VoiceCueKind Expected)[] cases =
+        [
+            ("idle_hum_1", VoiceCueKind.IdleHum),
+            ("idle_chat_3", VoiceCueKind.IdleChat),
+            ("app_startup_2", VoiceCueKind.AppStartup),
+            ("app_goodbye_1", VoiceCueKind.AppGoodbye),
+            ("pomodoro_start_2", VoiceCueKind.PomodoroStart),
+            ("shop_buy_1", VoiceCueKind.ShopBuy),
+            ("friend_visit_in_1", VoiceCueKind.FriendVisitIn),
+            ("friend_visit_out_2", VoiceCueKind.FriendVisitOut)
+        ];
+
+        foreach ((string key, VoiceCueKind expected) in cases)
+        {
+            Assert.True(VoiceCueKeys.TryParseCueKey(key, out VoiceCueKind actual), $"Failed to parse '{key}'");
+            Assert.Equal(expected, actual);
+            Assert.Contains(VoiceCueKeys.ToKey(expected), VoiceCueKeys.AllKeys);
+        }
+    }
+
+    [Fact]
+    public void CharacterPackValidator_AutoDiscoversPhaseBVoiceClips()
+    {
+        string packDir = Path.Combine(_tempRoot, "phase-b-pack");
+        string voicesDir = Path.Combine(packDir, "voices");
+        Directory.CreateDirectory(voicesDir);
+
+        WriteMinimalPng(Path.Combine(packDir, "idle.png"), 32, 32);
+        string[] files =
+        [
+            "idle_hum_1.wav",
+            "idle_chat_2.wav",
+            "app_startup_1.wav",
+            "app_goodbye_1.wav",
+            "pomodoro_start_1.wav",
+            "shop_buy_1.wav",
+            "friend_visit_in_1.wav",
+            "friend_visit_out_2.wav"
+        ];
+        foreach (string file in files)
+        {
+            WriteMinimalWav(Path.Combine(voicesDir, file));
+        }
+
+        var manifest = new
+        {
+            schema_version = 1,
+            id = "phase-b-pack",
+            frame_width = 32,
+            frame_height = 32,
+            animations = new
+            {
+                idle = new { file = "idle.png", frames = 1, fps = 4, loop = true }
+            }
+        };
+        File.WriteAllText(Path.Combine(packDir, "character.json"), JsonSerializer.Serialize(manifest));
+
+        (bool ok, LoadedCharacterPackInfo? pack, string? error) = CharacterPackValidator.ValidatePackDirectory(packDir);
+
+        Assert.True(ok, error);
+        Assert.NotNull(pack);
+        Assert.NotNull(pack.ResolvedVoiceFiles);
+        Assert.DoesNotContain(pack.Warnings, w => w.Contains(".wav", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(pack.ResolvedVoiceFiles["idle_hum"]);
+        Assert.Single(pack.ResolvedVoiceFiles["idle_chat"]);
+        Assert.Single(pack.ResolvedVoiceFiles["app_startup"]);
+        Assert.Single(pack.ResolvedVoiceFiles["app_goodbye"]);
+        Assert.Single(pack.ResolvedVoiceFiles["pomodoro_start"]);
+        Assert.Single(pack.ResolvedVoiceFiles["shop_buy"]);
+        Assert.Single(pack.ResolvedVoiceFiles["friend_visit_in"]);
+        Assert.Single(pack.ResolvedVoiceFiles["friend_visit_out"]);
+    }
+
+    [Fact]
+    public void StudyTimerService_StartFocus_RaisesFocusStartedEvent()
+    {
+        string dbPath = Path.Combine(_tempRoot, "focus_started.db");
+        var db = new HouseDatabase(dbPath);
+        db.Initialize();
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 31, 9, 0, 0, TimeSpan.FromHours(7)));
+        var service = new StudyTimerService(
+            clock,
+            new StudySessionRepository(db),
+            new CoinLedgerRepository(db),
+            _ => { });
+
+        StudyTechnique? fired = null;
+        service.FocusStarted += (_, technique) => fired = technique;
+
+        service.StartFocus(StudyTechnique.DeepWork);
+
+        Assert.Equal(StudyTechnique.DeepWork, fired);
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : IClock
+    {
+        public DateTimeOffset Now => now;
     }
 
     private sealed class InMemorySecretStore(string? value) : ISecretStore

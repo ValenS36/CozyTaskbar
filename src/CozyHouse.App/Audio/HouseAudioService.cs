@@ -107,6 +107,25 @@ public sealed class HouseAudioService : IDisposable
         }
     }
 
+    public bool HasClipsForCue(VoiceCueKind cue)
+    {
+        string key = VoiceCueKeys.ToKey(cue);
+        return _voiceClips.TryGetValue(key, out IReadOnlyList<string>? clipList) && clipList.Count > 0;
+    }
+
+    public void PlayUiClickSfx()
+    {
+        if (_disposed || !_audioSettings.SoundEnabled || !_audioSettings.SfxEnabled)
+        {
+            return;
+        }
+
+        if (_sfxFiles.TryGetValue("sfx_click.wav", out string? sfxPath) && File.Exists(sfxPath))
+        {
+            PlayOnPlayer(isVoice: false, sfxPath, _audioSettings.Volume * 0.55);
+        }
+    }
+
     public void PlayCue(VoiceCueKind cue)
     {
         if (_disposed || !_audioSettings.SoundEnabled)
@@ -114,29 +133,24 @@ public sealed class HouseAudioService : IDisposable
             return;
         }
 
-        if (cue is VoiceCueKind.PomodoroDone or VoiceCueKind.BreakDone && _aiSettings.MuteNotifications)
+        if (cue is VoiceCueKind.PomodoroDone or VoiceCueKind.BreakDone or VoiceCueKind.IdleHum or VoiceCueKind.IdleChat
+            && _aiSettings.MuteNotifications)
         {
             return;
         }
 
         bool playedVoiceClip = false;
-        if (_audioSettings.VoiceClipsEnabled)
+        if (_audioSettings.VoiceClipsEnabled && TryTakeNextVoiceClipPath(cue, out string? clipPath))
         {
-            string key = VoiceCueKeys.ToKey(cue);
-            if (_voiceClips.TryGetValue(key, out IReadOnlyList<string>? clipList) && clipList.Count > 0)
-            {
-                int index = _roundRobinIndex.TryGetValue(key, out int prev) ? prev % clipList.Count : 0;
-                _roundRobinIndex[key] = (index + 1) % clipList.Count;
-
-                string clipPath = clipList[index];
-                if (File.Exists(clipPath))
-                {
-                    playedVoiceClip = PlayOnPlayer(isVoice: true, clipPath, _audioSettings.Volume);
-                }
-            }
+            playedVoiceClip = PlayOnPlayer(isVoice: true, clipPath, _audioSettings.Volume);
         }
 
-        if (_audioSettings.SfxEnabled && !(playedVoiceClip && cue == VoiceCueKind.Click))
+        if (cue is VoiceCueKind.IdleHum or VoiceCueKind.IdleChat)
+        {
+            return;
+        }
+
+        if (_audioSettings.SfxEnabled && !(playedVoiceClip && cue is VoiceCueKind.Click or VoiceCueKind.AppStartup or VoiceCueKind.AppGoodbye))
         {
             string sfxName = ProceduralSfxGenerator.GetSfxFileName(cue);
             if (_sfxFiles.TryGetValue(sfxName, out string? sfxPath) && File.Exists(sfxPath))
@@ -147,6 +161,101 @@ public sealed class HouseAudioService : IDisposable
                 PlayOnPlayer(isVoice: false, sfxPath, sfxVolume);
             }
         }
+    }
+
+    public bool PlayVoiceCueWithCompletedCallback(VoiceCueKind cue, Action onCompleted)
+    {
+        ArgumentNullException.ThrowIfNull(onCompleted);
+        if (_disposed || !_audioSettings.SoundEnabled || !_audioSettings.VoiceClipsEnabled)
+        {
+            return false;
+        }
+
+        if (!TryTakeNextVoiceClipPath(cue, out string? clipPath))
+        {
+            return false;
+        }
+
+        double clampedVolume = Math.Clamp(double.IsFinite(_audioSettings.Volume) ? _audioSettings.Volume : AudioSettings.DefaultVolume, 0.0, 1.0);
+        bool started = false;
+
+        RunOnDispatcher(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                MediaPlayer player = _voicePlayer ??= CreatePlayer("voice");
+                player.Stop();
+                player.Close();
+
+                int fired = 0;
+                EventHandler? onEnded = null;
+                EventHandler<ExceptionEventArgs>? onFailed = null;
+
+                void CompleteOnce()
+                {
+                    if (Interlocked.Exchange(ref fired, 1) != 0)
+                    {
+                        return;
+                    }
+
+                    if (onEnded is not null)
+                    {
+                        player.MediaEnded -= onEnded;
+                    }
+
+                    if (onFailed is not null)
+                    {
+                        player.MediaFailed -= onFailed;
+                    }
+
+                    onCompleted();
+                }
+
+                onEnded = (_, _) => CompleteOnce();
+                onFailed = (_, _) => CompleteOnce();
+                player.MediaEnded += onEnded;
+                player.MediaFailed += onFailed;
+
+                player.Volume = clampedVolume;
+                player.Open(new Uri(Path.GetFullPath(clipPath), UriKind.Absolute));
+                player.Play();
+                started = true;
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning($"Audio playback with callback failed ({clipPath}): {ex.Message}");
+                started = false;
+            }
+        });
+
+        return started;
+    }
+
+    private bool TryTakeNextVoiceClipPath(VoiceCueKind cue, out string clipPath)
+    {
+        clipPath = string.Empty;
+        string key = VoiceCueKeys.ToKey(cue);
+        if (!_voiceClips.TryGetValue(key, out IReadOnlyList<string>? clipList) || clipList.Count == 0)
+        {
+            return false;
+        }
+
+        int index = _roundRobinIndex.TryGetValue(key, out int prev) ? prev % clipList.Count : 0;
+        _roundRobinIndex[key] = (index + 1) % clipList.Count;
+
+        string candidate = clipList[index];
+        if (!File.Exists(candidate))
+        {
+            return false;
+        }
+
+        clipPath = candidate;
+        return true;
     }
 
     public bool PlayFile(string filePath)

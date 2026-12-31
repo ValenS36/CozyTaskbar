@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using CozyHouse.App.Audio;
+using CozyHouse.Core.Domain;
 using Xunit;
 
 namespace CozyHouse.App.Tests.Audio;
@@ -60,6 +61,29 @@ public sealed class ProceduralSfxGeneratorTests : IDisposable
             Assert.Equal("WAVE", Encoding.ASCII.GetString(bytes, 8, 4));
             Assert.Equal("fmt ", Encoding.ASCII.GetString(bytes, 12, 4));
             Assert.Equal("data", Encoding.ASCII.GetString(bytes, 36, 4));
+        }
+    }
+
+    [Fact]
+    public void GetSfxFileName_MapsPhaseBCuesToGeneratedSfxFiles()
+    {
+        IReadOnlyDictionary<string, string> files = ProceduralSfxGenerator.EnsureDefaultSfxFiles(_tempRoot);
+
+        (VoiceCueKind Cue, string ExpectedFile)[] mappings =
+        [
+            (VoiceCueKind.ShopBuy, "sfx_coin.wav"),
+            (VoiceCueKind.PomodoroStart, "sfx_activity.wav"),
+            (VoiceCueKind.AppStartup, "sfx_headpat.wav"),
+            (VoiceCueKind.AppGoodbye, "sfx_headpat.wav"),
+            (VoiceCueKind.FriendVisitIn, "sfx_headpat.wav"),
+            (VoiceCueKind.FriendVisitOut, "sfx_headpat.wav")
+        ];
+
+        foreach ((VoiceCueKind cue, string expectedFile) in mappings)
+        {
+            string actual = ProceduralSfxGenerator.GetSfxFileName(cue);
+            Assert.Equal(expectedFile, actual);
+            Assert.True(files.ContainsKey(actual));
         }
     }
 }

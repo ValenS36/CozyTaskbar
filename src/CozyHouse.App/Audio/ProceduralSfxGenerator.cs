@@ -20,12 +20,13 @@ public static class ProceduralSfxGenerator
 
     public static string GetSfxFileName(VoiceCueKind cue) => cue switch
     {
-        VoiceCueKind.Headpat => "sfx_headpat.wav",
-        VoiceCueKind.TaskReward => "sfx_coin.wav",
+        VoiceCueKind.Headpat or VoiceCueKind.AppStartup or VoiceCueKind.AppGoodbye or VoiceCueKind.FriendVisitIn or VoiceCueKind.FriendVisitOut
+            => "sfx_headpat.wav",
+        VoiceCueKind.TaskReward or VoiceCueKind.ShopBuy => "sfx_coin.wav",
         VoiceCueKind.PomodoroDone => "sfx_pomodoro_done.wav",
         VoiceCueKind.BreakDone => "sfx_break_done.wav",
         VoiceCueKind.DecorPlaced => "sfx_decor.wav",
-        VoiceCueKind.Cook or VoiceCueKind.Eat or VoiceCueKind.Study or VoiceCueKind.Sleep or VoiceCueKind.TendGarden
+        VoiceCueKind.Cook or VoiceCueKind.Eat or VoiceCueKind.Study or VoiceCueKind.Sleep or VoiceCueKind.TendGarden or VoiceCueKind.PomodoroStart
             => "sfx_activity.wav",
         _ => "sfx_click.wav"
     };

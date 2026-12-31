@@ -21,7 +21,15 @@ public enum VoiceCueKind
     BreakDone,
     TaskReward,
     DecorPlaced,
-    Click
+    Click,
+    IdleHum,
+    IdleChat,
+    AppStartup,
+    AppGoodbye,
+    PomodoroStart,
+    ShopBuy,
+    FriendVisitIn,
+    FriendVisitOut
 }
 
 /// <summary>
@@ -55,7 +63,15 @@ public static class VoiceCueKeys
         (VoiceCueKind.BreakDone, "break_done"),
         (VoiceCueKind.TaskReward, "task_reward"),
         (VoiceCueKind.DecorPlaced, "decor_placed"),
-        (VoiceCueKind.Click, "click")
+        (VoiceCueKind.Click, "click"),
+        (VoiceCueKind.IdleHum, "idle_hum"),
+        (VoiceCueKind.IdleChat, "idle_chat"),
+        (VoiceCueKind.AppStartup, "app_startup"),
+        (VoiceCueKind.AppGoodbye, "app_goodbye"),
+        (VoiceCueKind.PomodoroStart, "pomodoro_start"),
+        (VoiceCueKind.ShopBuy, "shop_buy"),
+        (VoiceCueKind.FriendVisitIn, "friend_visit_in"),
+        (VoiceCueKind.FriendVisitOut, "friend_visit_out")
     ];
 
     private static readonly Dictionary<string, VoiceCueKind> KeyToKind =

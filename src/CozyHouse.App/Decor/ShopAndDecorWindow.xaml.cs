@@ -63,6 +63,8 @@ public partial class ShopAndDecorWindow : Window
     private bool _isInitializing;
     private bool _isClosed;
 
+    public event EventHandler<ShopItem>? ItemPurchased;
+
     public ShopAndDecorWindow(
         ShopAndDecorService shopService,
         DecorRepository decorRepo,
@@ -583,6 +585,11 @@ public partial class ShopAndDecorWindow : Window
 
         if (result.IsSuccess)
         {
+            if (item is not null)
+            {
+                ItemPurchased?.Invoke(this, item);
+            }
+
             int newBalance = _shopService.GetCoinBalance();
             string message = item is not null
                 ? $"{item.Name} berhasil dibeli (-{item.PriceCoins} koin). Saldo: {newBalance} koin."

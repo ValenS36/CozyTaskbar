@@ -45,6 +45,31 @@ public partial class OverlayWindow : Window
         "Semangat ya hari ini!"
     ];
 
+    private static readonly string[] CharacterClickBubbles =
+    [
+        "Ya, ada apa?",
+        "Ada yang bisa kubantu?",
+        "Aku di sini kok~",
+        "Eh, kaget! Ada apa?",
+        "Panggil saja kapan pun ya."
+    ];
+
+    private static readonly double[] IdleVoiceIntervalsSeconds = [85.0, 110.0, 95.0, 125.0];
+
+    private static readonly string[] IdleHumBubbles =
+    [
+        "Suasana hari ini nyaman sekali~",
+        "Tenang dan damai ya...",
+        "Di ruangan ini rasanya tenang."
+    ];
+
+    private static readonly string[] IdleChatBubbles =
+    [
+        "Hari ini mau ngapain ya?",
+        "Enaknya bikin teh hangat...",
+        "Jangan terlalu memaksakan diri ya."
+    ];
+
     private static readonly SolidColorBrush TransparentBrush = CreateFrozenBrush(0, 0, 0, 0);
 
     private static readonly SolidColorBrush ActiveTabBackgroundBrush = CreateFrozenBrush(0x4E, 0x30, 0x22);
@@ -83,6 +108,9 @@ public partial class OverlayWindow : Window
     private double _headpatAccumulatedDistance;
     private double _headpatCooldownRemaining;
     private int _headpatMessageIndex;
+    private int _characterClickCount;
+    private double _idleVoiceElapsedSeconds;
+    private int _idleVoiceStepIndex;
 
     public OverlayWindow(
         HouseStateEngine engine,
@@ -138,6 +166,7 @@ public partial class OverlayWindow : Window
     public event EventHandler<string>? ToolRequested;
     public event EventHandler? SoundToggleRequested;
     public event EventHandler<VoiceCueKind>? VoiceCueTriggered;
+    public event EventHandler? UiClickSfxRequested;
 
     public void SetSoundEnabledDisplay(bool enabled)
     {
@@ -501,6 +530,30 @@ public partial class OverlayWindow : Window
             UpdateRoomTabsUi();
         }
 
+        if (_engine.IsCharacterInViewedRoom &&
+            _engine.CharacterState is CharacterFsmState.Idle or CharacterFsmState.Walk or CharacterFsmState.Eat or CharacterFsmState.TendGarden &&
+            _speechBubbleRemainingSeconds <= 0 &&
+            _interactionStopwatch.Elapsed.TotalSeconds >= 20.0)
+        {
+            _idleVoiceElapsedSeconds += deltaSeconds;
+            double threshold = IdleVoiceIntervalsSeconds[_idleVoiceStepIndex % IdleVoiceIntervalsSeconds.Length];
+            if (_idleVoiceElapsedSeconds >= threshold)
+            {
+                _idleVoiceElapsedSeconds = 0;
+                bool playHum = _idleVoiceStepIndex % 2 == 0;
+                int phraseIdx = _idleVoiceStepIndex / 2;
+                _idleVoiceStepIndex++;
+
+                VoiceCueKind idleCue = playHum ? VoiceCueKind.IdleHum : VoiceCueKind.IdleChat;
+                string idleBubble = playHum
+                    ? IdleHumBubbles[phraseIdx % IdleHumBubbles.Length]
+                    : IdleChatBubbles[phraseIdx % IdleChatBubbles.Length];
+
+                ShowSpeechBubble(idleBubble);
+                VoiceCueTriggered?.Invoke(this, idleCue);
+            }
+        }
+
         RenderCurrentFrame();
         UpdateTimerInterval();
     }
@@ -547,6 +600,7 @@ public partial class OverlayWindow : Window
 
     private void RegisterInteraction()
     {
+        _idleVoiceElapsedSeconds = 0;
         _interactionStopwatch.Restart();
         if (!_isHidden && !_isClosed)
         {
@@ -914,9 +968,20 @@ public partial class OverlayWindow : Window
                 }
                 else
                 {
-                    int hour = DateTime.Now.Hour;
-                    ShowSpeechBubble(GetTimeOfDayGreeting(hour));
-                    VoiceCueTriggered?.Invoke(this, GetGreetingCue(hour));
+                    if (_characterClickCount % 3 == 0)
+                    {
+                        int hour = DateTime.Now.Hour;
+                        ShowSpeechBubble(GetTimeOfDayGreeting(hour));
+                        VoiceCueTriggered?.Invoke(this, GetGreetingCue(hour));
+                    }
+                    else
+                    {
+                        string bubble = CharacterClickBubbles[_characterClickCount % CharacterClickBubbles.Length];
+                        ShowSpeechBubble(bubble);
+                        VoiceCueTriggered?.Invoke(this, VoiceCueKind.Click);
+                    }
+
+                    _characterClickCount++;
                 }
 
                 e.Handled = true;
@@ -1012,7 +1077,7 @@ public partial class OverlayWindow : Window
         ResetHeadpatTracking();
         UpdateInteractiveButtonUi();
         ShowSpeechBubble(_isInteractiveMode ? "Mode interaktif aktif!" : "Mode interaktif dimatikan.");
-        VoiceCueTriggered?.Invoke(this, VoiceCueKind.Click);
+        UiClickSfxRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void SoundButton_Click(object sender, RoutedEventArgs e)
