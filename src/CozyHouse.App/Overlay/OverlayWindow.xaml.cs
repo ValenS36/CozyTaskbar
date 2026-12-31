@@ -115,6 +115,8 @@ public partial class OverlayWindow : Window
     private double _speechBubbleRemainingSeconds;
     private bool _isInteractiveMode;
     private bool _isSoundEnabled = true;
+    private string _ambientMode = AudioSettings.DefaultAmbientMode;
+    private string? _guestVisitorName;
     private int _coinBalance;
     private long _lastClockMinuteKey = -1;
     private long _hamburgerPopupClosedTimestamp;
@@ -133,7 +135,8 @@ public partial class OverlayWindow : Window
         CharacterStateRepository characterStateRepository,
         OverlaySettings initialSettings,
         bool initialSoundEnabled = true,
-        int initialCoinBalance = 0)
+        int initialCoinBalance = 0,
+        string? initialAmbientMode = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(renderer);
@@ -167,10 +170,12 @@ public partial class OverlayWindow : Window
         };
 
         _isSoundEnabled = initialSoundEnabled;
+        _ambientMode = AudioSettings.NormalizeAmbientMode(initialAmbientMode);
         _coinBalance = Math.Max(0, initialCoinBalance);
         UpdateRoomTabsUi();
         UpdateInteractiveButtonUi();
         UpdateSoundButtonUi();
+        UpdateAmbientButtonUi();
         UpdateCoinBalanceDisplay();
         UpdateClockDisplay(force: true);
         RenderCurrentFrame();
@@ -183,8 +188,62 @@ public partial class OverlayWindow : Window
     public event EventHandler<bool>? HiddenStateChanged;
     public event EventHandler<string>? ToolRequested;
     public event EventHandler? SoundToggleRequested;
+    public event EventHandler? AmbientCycleRequested;
     public event EventHandler<VoiceCueKind>? VoiceCueTriggered;
     public event EventHandler? UiClickSfxRequested;
+    public event EventHandler? HeadpatTriggered;
+
+    private Func<VoiceCueKind, string?>? _voiceCueSubtitleHandler;
+
+    public void SetVoiceCueHandler(Func<VoiceCueKind, string?>? handler) =>
+        _voiceCueSubtitleHandler = handler;
+
+    public void SetAmbientModeDisplay(string? mode)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetAmbientModeDisplay(mode));
+            return;
+        }
+
+        _ambientMode = AudioSettings.NormalizeAmbientMode(mode);
+        UpdateAmbientButtonUi();
+    }
+
+    public void SetActiveGuestVisitor(string? guestName, string? note = null)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetActiveGuestVisitor(guestName, note));
+            return;
+        }
+
+        string? normalized = string.IsNullOrWhiteSpace(guestName) ? null : guestName.Trim();
+        _guestVisitorName = normalized;
+
+        if (normalized is not null)
+        {
+            string bubble = string.IsNullOrWhiteSpace(note)
+                ? $"{normalized} datang berkunjung~"
+                : $"{normalized}: {note.Trim()}";
+            ShowNotificationBubble(TruncateForBubble(bubble));
+        }
+        else if (!_isHidden)
+        {
+            RegisterInteraction();
+            RenderCurrentFrame();
+        }
+    }
 
     public void SetSoundEnabledDisplay(bool enabled)
     {
@@ -617,8 +676,8 @@ public partial class OverlayWindow : Window
                     ? IdleHumBubbles[phraseIdx % IdleHumBubbles.Length]
                     : IdleChatBubbles[phraseIdx % IdleChatBubbles.Length];
 
-                ShowSpeechBubble(idleBubble);
-                VoiceCueTriggered?.Invoke(this, idleCue);
+                string? subtitle = TriggerVoiceCue(idleCue);
+                ShowSpeechBubble(!string.IsNullOrWhiteSpace(subtitle) ? subtitle : idleBubble);
             }
         }
 
@@ -663,7 +722,8 @@ public partial class OverlayWindow : Window
             placedItems,
             _activeSpriteSet,
             _animTimeSeconds,
-            DateTime.Now.Hour);
+            DateTime.Now.Hour,
+            _guestVisitorName);
         CanvasControl.Present(frame, _currentScale);
     }
 
@@ -882,7 +942,7 @@ public partial class OverlayWindow : Window
     private void UpdateCoinBalanceDisplay()
     {
         CoinBalanceText.Text = HudClockFormatter.FormatCoins(_coinBalance);
-        CoinBadgeBorder.ToolTip = $"Saldo koin: {_coinBalance} koin";
+        CoinBadgeBorder.ToolTip = $"Saldo koin: {_coinBalance} koin (klik untuk Shop)";
     }
 
     private void UpdateClockDisplay(bool force = false)
@@ -897,7 +957,7 @@ public partial class OverlayWindow : Window
         ApplyClockPhaseIcon(snapshot.Phase);
         ClockTimeText.Text = snapshot.TimeText;
         ClockDateText.Text = snapshot.ShortDateText;
-        ClockInfoPanel.ToolTip = $"{snapshot.PhaseLabel} • {snapshot.FullDateText} ({snapshot.TimeText}) • Seret bar untuk menggeser rumah";
+        ClockInfoPanel.ToolTip = $"{snapshot.PhaseLabel} • {snapshot.FullDateText} ({snapshot.TimeText}) • Klik untuk Fokus & Tugas";
     }
 
     private void ApplyClockPhaseIcon(HudTimeOfDayPhase phase)
@@ -936,6 +996,30 @@ public partial class OverlayWindow : Window
         SoundMenuButton.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
         SoundMenuStatusText.Text = _isSoundEnabled ? "Aktif" : "Dibisukan";
         SoundMenuStatusText.Foreground = _isSoundEnabled ? CreamTextBrush : ActiveAccentBrush;
+    }
+
+    private void UpdateAmbientButtonUi()
+    {
+        (string label, SolidColorBrush fg) = _ambientMode switch
+        {
+            "rain" => ("Hujan", ActiveAccentBrush),
+            "fireplace" => ("Perapian", ActiveAccentBrush),
+            _ => ("Mati", MutedTextBrush)
+        };
+        AmbientMenuStatusText.Text = label;
+        AmbientMenuStatusText.Foreground = fg;
+        AmbientMenuButton.Foreground = _ambientMode == "off" ? CreamTextBrush : ActiveAccentBrush;
+    }
+
+    private string? TriggerVoiceCue(VoiceCueKind cue)
+    {
+        if (_voiceCueSubtitleHandler is not null)
+        {
+            return _voiceCueSubtitleHandler(cue);
+        }
+
+        VoiceCueTriggered?.Invoke(this, cue);
+        return null;
     }
 
     private static VoiceCueKind GetGreetingCue(int hour) => HudClockFormatter.GetPhase(hour) switch
@@ -1011,8 +1095,9 @@ public partial class OverlayWindow : Window
                 string message = HeadpatMessages[_headpatMessageIndex % HeadpatMessages.Length];
                 _headpatMessageIndex++;
                 RegisterInteraction();
-                ShowSpeechBubble(message);
-                VoiceCueTriggered?.Invoke(this, VoiceCueKind.Headpat);
+                string? headpatSubtitle = TriggerVoiceCue(VoiceCueKind.Headpat);
+                ShowSpeechBubble(!string.IsNullOrWhiteSpace(headpatSubtitle) ? headpatSubtitle : message);
+                HeadpatTriggered?.Invoke(this, EventArgs.Empty);
             }
         }
         else
@@ -1044,17 +1129,22 @@ public partial class OverlayWindow : Window
                 }
                 else
                 {
-                    if (_characterClickCount % 3 == 0)
+                    if (_engine.LastClickWasWhileSleeping)
+                    {
+                        string? sleepSub = TriggerVoiceCue(VoiceCueKind.Sleep);
+                        ShowSpeechBubble(!string.IsNullOrWhiteSpace(sleepSub) ? sleepSub : "Mmm... masih ngantuk nih...");
+                    }
+                    else if (_characterClickCount % 3 == 0)
                     {
                         int hour = DateTime.Now.Hour;
-                        ShowSpeechBubble(GetTimeOfDayGreeting(hour));
-                        VoiceCueTriggered?.Invoke(this, GetGreetingCue(hour));
+                        string? greetSub = TriggerVoiceCue(GetGreetingCue(hour));
+                        ShowSpeechBubble(!string.IsNullOrWhiteSpace(greetSub) ? greetSub : GetTimeOfDayGreeting(hour));
                     }
                     else
                     {
                         string bubble = CharacterClickBubbles[_characterClickCount % CharacterClickBubbles.Length];
-                        ShowSpeechBubble(bubble);
-                        VoiceCueTriggered?.Invoke(this, VoiceCueKind.Click);
+                        string? clickSub = TriggerVoiceCue(VoiceCueKind.Click);
+                        ShowSpeechBubble(!string.IsNullOrWhiteSpace(clickSub) ? clickSub : bubble);
                     }
 
                     _characterClickCount++;
@@ -1076,8 +1166,8 @@ public partial class OverlayWindow : Window
                     _lastObservedCharacterRoom = _engine.CharacterRoom;
                     UpdateRoomTabsUi();
                     RegisterInteraction();
-                    ShowSpeechBubble(bubble);
-                    VoiceCueTriggered?.Invoke(this, MapActivityToCue(activity));
+                    string? actSub = TriggerVoiceCue(MapActivityToCue(activity));
+                    ShowSpeechBubble(!string.IsNullOrWhiteSpace(actSub) ? actSub : bubble);
                     e.Handled = true;
                 }
                 else if (!string.IsNullOrWhiteSpace(hit.PlaceholderMessage))
@@ -1187,6 +1277,27 @@ public partial class OverlayWindow : Window
         SoundToggleRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    private void AmbientButton_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerPopup.IsOpen = false;
+        RegisterInteraction();
+        AmbientCycleRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void CoinBadgeBorder_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "shop");
+    }
+
+    private void ClockInfoPanel_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "focus");
+    }
+
     private void HudBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ButtonState == MouseButtonState.Pressed)
@@ -1227,6 +1338,13 @@ public partial class OverlayWindow : Window
         HamburgerPopup.IsOpen = false;
         RegisterInteraction();
         ToolRequested?.Invoke(this, "decor");
+    }
+
+    private void FriendsButton_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerPopup.IsOpen = false;
+        RegisterInteraction();
+        ToolRequested?.Invoke(this, "friends");
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)

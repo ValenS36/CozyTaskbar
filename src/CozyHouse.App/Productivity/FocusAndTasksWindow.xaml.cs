@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CozyHouse.App.Overlay;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Persistence;
 using CozyHouse.Core.Productivity;
@@ -90,6 +91,8 @@ public partial class FocusAndTasksWindow : Window
         RefreshTasksList();
     }
 
+    public event EventHandler<string>? TaskCompleted;
+
     public void SelectTab(string tabName)
     {
         if (string.IsNullOrWhiteSpace(tabName))
@@ -125,6 +128,7 @@ public partial class FocusAndTasksWindow : Window
         }
 
         base.OnClosed(e);
+        TaskCompleted = null;
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -206,9 +210,12 @@ public partial class FocusAndTasksWindow : Window
     {
         int balance = _economyService.GetCoinBalance();
         int todayMinutes = _sessionRepository.GetTotalFocusMinutesToday(_clock.Now);
+        (int last7DaysMinutes, int studyStreakDays) = _sessionRepository.GetWeeklyFocusStats(_clock.Now);
 
         CoinBalanceText.Text = $"{balance} koin";
         TodayFocusMinutesText.Text = $"{todayMinutes} menit";
+        WeeklyFocusStatsText.Text = $"{last7DaysMinutes} mnt";
+        StudyStreakBadgeText.Text = $"Streak {studyStreakDays} hari";
     }
 
     private void RefreshRecentSessions()
@@ -292,6 +299,7 @@ public partial class FocusAndTasksWindow : Window
         }
 
         StartButton.IsEnabled = snapshot.Phase is StudyPhase.Idle or StudyPhase.Completed or StudyPhase.Break;
+        StartCustomFocusButton.IsEnabled = canSwitchPreset;
         PauseResumeButton.IsEnabled = snapshot.Phase is StudyPhase.Focus or StudyPhase.Paused;
         PauseResumeButton.Content = snapshot.Phase == StudyPhase.Paused ? "Lanjut" : "Jeda";
         BreakButton.IsEnabled = snapshot.Phase is StudyPhase.Idle or StudyPhase.Completed or StudyPhase.Focus or StudyPhase.Paused;
@@ -498,6 +506,28 @@ public partial class FocusAndTasksWindow : Window
         RefreshTimerUi(_timerService.GetSnapshot());
     }
 
+    private void StartCustomFocusButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(CustomFocusMinutesTextBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int focusMinutes))
+        {
+            focusMinutes = 25;
+        }
+
+        if (!int.TryParse(CustomBreakMinutesTextBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int breakMinutes))
+        {
+            breakMinutes = 5;
+        }
+
+        focusMinutes = Math.Clamp(focusMinutes, 1, 180);
+        breakMinutes = Math.Clamp(breakMinutes, 1, 60);
+        CustomFocusMinutesTextBox.Text = focusMinutes.ToString(CultureInfo.InvariantCulture);
+        CustomBreakMinutesTextBox.Text = breakMinutes.ToString(CultureInfo.InvariantCulture);
+
+        _statusMessage = null;
+        _timerService.StartCustomFocus(focusMinutes, breakMinutes);
+        RefreshTimerUi(_timerService.GetSnapshot());
+    }
+
     private void PauseResumeButton_Click(object sender, RoutedEventArgs e)
     {
         StudyTimerSnapshot snapshot = _timerService.GetSnapshot();
@@ -532,7 +562,7 @@ public partial class FocusAndTasksWindow : Window
             }
             else
             {
-                MessageBoxResult choice = MessageBox.Show(
+                MessageBoxResult choice = CozyDialogWindow.Show(
                     this,
                     "Sesi fokus belum selesai. Simpan progres sebelum istirahat?",
                     "Mulai Istirahat",
@@ -626,6 +656,7 @@ public partial class FocusAndTasksWindow : Window
             RefreshFocusSummary();
         }
 
+        TaskCompleted?.Invoke(this, taskId);
         RefreshTasksList();
     }
 

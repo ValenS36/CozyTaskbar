@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using CozyHouse.App.Overlay;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Productivity;
 using Microsoft.Win32;
@@ -84,6 +85,8 @@ public partial class BookshelfWindow : Window
         RefreshBooksList(selectBookId: null, autoSelectFirst: true);
     }
 
+    public event EventHandler<BookRecord>? BookFinished;
+
     protected override void OnClosed(EventArgs e)
     {
         if (!_isClosed)
@@ -96,6 +99,7 @@ public partial class BookshelfWindow : Window
         }
 
         base.OnClosed(e);
+        BookFinished = null;
     }
 
     private void RefreshBooksList(string? selectBookId, bool autoSelectFirst)
@@ -466,7 +470,7 @@ public partial class BookshelfWindow : Window
         }
         catch (Exception ex) when (ex is ArgumentException or IOException)
         {
-            MessageBox.Show(this, ex.Message, "Gagal Menambah Buku", MessageBoxButton.OK, MessageBoxImage.Error);
+            CozyDialogWindow.Show(this, ex.Message, "Gagal Menambah Buku", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
 
@@ -728,6 +732,7 @@ public partial class BookshelfWindow : Window
             ? selectedStatus
             : BookStatus.WantToRead;
 
+        BookStatus previousStatus = _selectedBook.Status;
         BookRecord updated;
         try
         {
@@ -744,6 +749,11 @@ public partial class BookshelfWindow : Window
         {
             ShowDetailFeedback($"Gagal menyimpan progres: {ex.Message}", isError: true);
             return;
+        }
+
+        if (previousStatus != BookStatus.Finished && updated.Status == BookStatus.Finished)
+        {
+            BookFinished?.Invoke(this, updated);
         }
 
         RefreshBooksList(selectBookId: updated.Id, autoSelectFirst: false);
@@ -763,7 +773,7 @@ public partial class BookshelfWindow : Window
         }
 
         BookRecord deleting = _selectedBook;
-        MessageBoxResult confirmation = MessageBox.Show(
+        MessageBoxResult confirmation = CozyDialogWindow.Show(
             this,
             $"Hapus \"{deleting.Title}\" dari rak buku? File asli di disk tidak akan dihapus.",
             "Hapus Buku",

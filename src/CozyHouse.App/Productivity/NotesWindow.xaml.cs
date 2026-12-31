@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CozyHouse.App.Overlay;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Productivity;
 using Color = System.Windows.Media.Color;
@@ -385,7 +386,7 @@ public partial class NotesWindow : Window, IForceClosableWindow
             return true;
         }
 
-        MessageBoxResult result = MessageBox.Show(
+        MessageBoxResult result = CozyDialogWindow.Show(
             this,
             "Perubahan pada catatan belum disimpan. Simpan sekarang?",
             "Perubahan Belum Disimpan",
@@ -718,7 +719,7 @@ public partial class NotesWindow : Window, IForceClosableWindow
             ? "catatan ini"
             : TitleTextBox.Text.Trim();
 
-        MessageBoxResult confirmation = MessageBox.Show(
+        MessageBoxResult confirmation = CozyDialogWindow.Show(
             this,
             $"Hapus catatan \"{displayTitle}\" beserta file Markdown-nya?",
             "Hapus Catatan",

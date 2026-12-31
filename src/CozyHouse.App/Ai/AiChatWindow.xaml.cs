@@ -4,6 +4,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using CozyHouse.App.Overlay;
 using CozyHouse.Core.Ai;
 using CozyHouse.Core.Domain;
 using CozyHouse.Core.Persistence;
@@ -56,6 +57,7 @@ public partial class AiChatWindow : Window
     private readonly Func<AiHouseContext> _contextProvider;
     private readonly Func<bool>? _isApiKeyConfigured;
     private readonly Func<string, CancellationToken, Task<AiResult<bool>>>? _speakTextAsync;
+    private readonly Action? _openSettings;
     private readonly ObservableCollection<ChatBubbleViewModel> _messages = [];
 
     private CancellationTokenSource? _activeRequestCts;
@@ -73,7 +75,8 @@ public partial class AiChatWindow : Window
         string activeCharacterId,
         Func<AiHouseContext> contextProvider,
         Func<bool>? isApiKeyConfigured = null,
-        Func<string, CancellationToken, Task<AiResult<bool>>>? speakTextAsync = null)
+        Func<string, CancellationToken, Task<AiResult<bool>>>? speakTextAsync = null,
+        Action? openSettings = null)
     {
         ArgumentNullException.ThrowIfNull(aiClient);
         ArgumentNullException.ThrowIfNull(settingsRepo);
@@ -92,6 +95,7 @@ public partial class AiChatWindow : Window
         _contextProvider = contextProvider;
         _isApiKeyConfigured = isApiKeyConfigured;
         _speakTextAsync = speakTextAsync;
+        _openSettings = openSettings;
 
         InitializeComponent();
 
@@ -175,13 +179,20 @@ public partial class AiChatWindow : Window
         {
             ApiStatusText.Text = StatusReadyText;
             ApiStatusDot.Fill = SuccessSageBrush;
+            OpenSettingsButton.Visibility = Visibility.Collapsed;
         }
         else
         {
             ApiStatusText.Text = StatusKeyMissingText;
             ApiStatusDot.Fill = AccentGoldBrush;
+            OpenSettingsButton.Visibility = _openSettings is not null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
     }
+
+    private void OpenSettingsButton_Click(object sender, RoutedEventArgs e) =>
+        _openSettings?.Invoke();
 
     private void RefreshExistingCharacterLabels()
     {
@@ -707,7 +718,7 @@ public partial class AiChatWindow : Window
             return;
         }
 
-        MessageBoxResult choice = MessageBox.Show(
+        MessageBoxResult choice = CozyDialogWindow.Show(
             this,
             $"Hapus semua riwayat obrolan dengan {_characterDisplayName}?",
             "Bersihkan Obrolan",

@@ -60,7 +60,7 @@ public class CustomCharacterAndDecorRenderTests : IDisposable
         decorRepo.SeedDefaultCatalog();
         IReadOnlyList<ShopItem> catalog = decorRepo.ListCatalog();
 
-        Assert.Equal(12, catalog.Count);
+        Assert.Equal(24, catalog.Count);
 
         var testedItems = new HashSet<string>(StringComparer.Ordinal);
         using var renderer = new HouseSceneRenderer();

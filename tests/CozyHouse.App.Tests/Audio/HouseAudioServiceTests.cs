@@ -385,6 +385,68 @@ public sealed class HouseAudioServiceTests : IDisposable
             utcNowProvider);
     }
 
+    [Fact]
+    public void PlayCueWithSubtitle_PrefersClipStemOverCueKey()
+    {
+        DateTimeOffset now = new(2026, 12, 31, 9, 0, 0, TimeSpan.Zero);
+        using var service = CreateService(
+            AudioSettings.CreateDefault(),
+            AiSettings.CreateDefault(),
+            () => now);
+
+        string stemWavPath = Path.Combine(_tempRoot, "greet_morning_1.wav");
+        File.WriteAllBytes(stemWavPath, ProceduralSfxGenerator.BuildWavBytes(new float[ProceduralSfxGenerator.SampleRate / 2]));
+
+        service.SetCharacterVoiceClips(new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["greet_morning"] = [stemWavPath],
+            ["click"] = [_shortWavPath]
+        });
+        service.SetCharacterVoiceSubtitles(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["greet_morning_1"] = "Selamat pagi dari klip pertama!",
+            ["greet_morning"] = "Fallback sapaan pagi.",
+            ["click"] = "Ada yang bisa kubantu?"
+        });
+
+        bool playedMorning = service.PlayCueWithSubtitle(VoiceCueKind.GreetMorning, out string? morningSub);
+        Assert.True(playedMorning);
+        Assert.Equal("Selamat pagi dari klip pertama!", morningSub);
+
+        bool playedClick = service.PlayCueWithSubtitle(VoiceCueKind.Click, out string? clickSub);
+        Assert.True(playedClick);
+        Assert.Equal("Ada yang bisa kubantu?", clickSub);
+    }
+
+    [Fact]
+    public void AmbientMode_TracksModeAndSilencesWhenSoundDisabledOrOff()
+    {
+        DateTimeOffset now = new(2026, 12, 31, 12, 0, 0, TimeSpan.Zero);
+        using var service = CreateService(
+            AudioSettings.CreateDefault() with { AmbientMode = "rain", AmbientVolume = 0.4 },
+            AiSettings.CreateDefault(),
+            () => now);
+
+        Assert.Equal("rain", service.ActiveAmbientMode);
+        Assert.True(File.Exists(Path.Combine(_sfxDir, ProceduralSfxGenerator.AmbientRainFileName)));
+
+        service.UpdateSettings(
+            AudioSettings.CreateDefault() with { AmbientMode = "fireplace", AmbientVolume = 0.5 },
+            AiSettings.CreateDefault());
+        Assert.Equal("fireplace", service.ActiveAmbientMode);
+        Assert.True(File.Exists(Path.Combine(_sfxDir, ProceduralSfxGenerator.AmbientFireplaceFileName)));
+
+        service.UpdateSettings(
+            AudioSettings.CreateDefault() with { SoundEnabled = false, AmbientMode = "fireplace" },
+            AiSettings.CreateDefault());
+        Assert.Equal("off", service.ActiveAmbientMode);
+
+        service.UpdateSettings(
+            AudioSettings.CreateDefault() with { SoundEnabled = true, AmbientMode = "off" },
+            AiSettings.CreateDefault());
+        Assert.Equal("off", service.ActiveAmbientMode);
+    }
+
     private sealed class FakeSecretStore(string? secret) : ISecretStore
     {
         private string? _secret = secret;

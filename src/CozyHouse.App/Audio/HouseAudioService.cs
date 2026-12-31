@@ -24,15 +24,20 @@ public sealed class HouseAudioService : IDisposable
 
     private readonly Dispatcher _dispatcher;
     private readonly TtsClientService _ttsClient;
+    private readonly string _sfxDirectory;
     private readonly string _audioCacheDirectory;
     private readonly Func<DateTimeOffset> _utcNowProvider;
     private readonly object _playbackLock = new();
     private readonly Dictionary<string, string> _sfxFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyList<string>> _voiceClips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _voiceSubtitles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _roundRobinIndex = new(StringComparer.OrdinalIgnoreCase);
 
     private MediaPlayer? _voicePlayer;
     private MediaPlayer? _sfxPlayer;
+    private MediaPlayer? _ambientPlayer;
+    private EventHandler? _ambientEndedHandler;
+    private string _activeAmbientMode = AudioSettings.DefaultAmbientMode;
     private Action? _detachVoiceCallback;
     private CancellationTokenSource? _activeTtsCts;
     private volatile SettingsSnapshot _settings;
@@ -58,6 +63,9 @@ public sealed class HouseAudioService : IDisposable
         _settings = new SettingsSnapshot(
             initialAudioSettings ?? AudioSettings.CreateDefault(),
             initialAiSettings ?? AiSettings.CreateDefault());
+        _sfxDirectory = string.IsNullOrWhiteSpace(sfxDirectory)
+            ? ProceduralSfxGenerator.GetDefaultSfxDirectory()
+            : Path.GetFullPath(sfxDirectory);
         _audioCacheDirectory = string.IsNullOrWhiteSpace(audioCacheDirectory)
             ? TtsClientService.GetDefaultAudioCacheDirectory()
             : Path.GetFullPath(audioCacheDirectory);
@@ -65,7 +73,7 @@ public sealed class HouseAudioService : IDisposable
 
         try
         {
-            IReadOnlyDictionary<string, string> generated = ProceduralSfxGenerator.EnsureDefaultSfxFiles(sfxDirectory);
+            IReadOnlyDictionary<string, string> generated = ProceduralSfxGenerator.EnsureDefaultSfxFiles(_sfxDirectory);
             foreach ((string name, string path) in generated)
             {
                 _sfxFiles[name] = path;
@@ -75,9 +83,13 @@ public sealed class HouseAudioService : IDisposable
         {
             Trace.TraceWarning($"Failed to initialize procedural SFX files: {ex.Message}");
         }
+
+        ApplyAmbientState(_settings.Audio);
     }
 
     public AudioSettings CurrentSettings => _settings.Audio;
+
+    public string ActiveAmbientMode => _activeAmbientMode;
 
     public bool IsHighPriorityVoiceActive => IsVoiceActive(requireHighPriority: true, _utcNowProvider());
 
@@ -91,7 +103,9 @@ public sealed class HouseAudioService : IDisposable
         VoiceCueKind.AppStartup or
         VoiceCueKind.ShopBuy or
         VoiceCueKind.DecorPlaced or
-        VoiceCueKind.PomodoroStart;
+        VoiceCueKind.PomodoroStart or
+        VoiceCueKind.FriendVisitIn or
+        VoiceCueKind.FriendVisitOut;
 
     public static bool IsLowPriorityCue(VoiceCueKind cue) => cue is
         VoiceCueKind.Click or
@@ -122,23 +136,65 @@ public sealed class HouseAudioService : IDisposable
         if (!snapshot.Audio.SoundEnabled)
         {
             StopVoice();
+            StopAmbient();
+            return;
         }
-        else
-        {
-            RunOnDispatcher(() =>
-            {
-                double clamped = Math.Clamp(snapshot.Audio.Volume, 0.0, 1.0);
-                if (_voicePlayer is not null)
-                {
-                    _voicePlayer.Volume = clamped;
-                }
 
-                if (_sfxPlayer is not null)
-                {
-                    _sfxPlayer.Volume = clamped * 0.55;
-                }
-            });
+        RunOnDispatcher(() =>
+        {
+            double master = ClampUnitVolume(snapshot.Audio.Volume, AudioSettings.DefaultVolume);
+            double sfx = ClampUnitVolume(snapshot.Audio.SfxVolume, AudioSettings.DefaultSfxVolume);
+            if (_voicePlayer is not null)
+            {
+                _voicePlayer.Volume = master;
+            }
+
+            if (_sfxPlayer is not null)
+            {
+                _sfxPlayer.Volume = master * sfx;
+            }
+        });
+
+        ApplyAmbientState(snapshot.Audio);
+    }
+
+    public void SetCharacterVoiceSubtitles(IReadOnlyDictionary<string, string>? subtitles)
+    {
+        _voiceSubtitles.Clear();
+        if (subtitles is null)
+        {
+            return;
         }
+
+        foreach ((string key, string text) in subtitles)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(text))
+            {
+                continue;
+            }
+
+            _voiceSubtitles[key.Trim()] = text.Trim();
+        }
+    }
+
+    public string? ResolveSubtitle(VoiceCueKind cue, string? clipPath)
+    {
+        if (_voiceSubtitles.Count == 0)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(clipPath))
+        {
+            string stem = Path.GetFileNameWithoutExtension(clipPath);
+            if (!string.IsNullOrWhiteSpace(stem) && _voiceSubtitles.TryGetValue(stem, out string? byStem))
+            {
+                return byStem;
+            }
+        }
+
+        string cueKey = VoiceCueKeys.ToKey(cue);
+        return _voiceSubtitles.TryGetValue(cueKey, out string? byCue) ? byCue : null;
     }
 
     public void SetCharacterVoiceClips(IReadOnlyDictionary<string, IReadOnlyList<string>>? clips)
@@ -178,27 +234,31 @@ public sealed class HouseAudioService : IDisposable
 
         if (_sfxFiles.TryGetValue("sfx_click.wav", out string? sfxPath) && File.Exists(sfxPath))
         {
-            PlayOnPlayer(isVoice: false, sfxPath, snapshot.Audio.Volume * 0.55, isHighPriority: false);
+            double vol = ComputeSfxVolume(snapshot.Audio, 0.9);
+            PlayOnPlayer(isVoice: false, sfxPath, vol, isHighPriority: false);
         }
     }
 
-    public void PlayCue(VoiceCueKind cue)
+    public void PlayCue(VoiceCueKind cue) => PlayCueWithSubtitle(cue, out _);
+
+    public bool PlayCueWithSubtitle(VoiceCueKind cue, out string? subtitle)
     {
+        subtitle = null;
         SettingsSnapshot snapshot = _settings;
         if (_disposed || !snapshot.Audio.SoundEnabled)
         {
-            return;
+            return false;
         }
 
         if (snapshot.Ai.MuteNotifications && IsMutedByNotificationSetting(cue))
         {
-            return;
+            return false;
         }
 
         DateTimeOffset now = _utcNowProvider();
         if (IsLowPriorityCue(cue) && IsVoiceActive(requireHighPriority: true, now))
         {
-            return;
+            return false;
         }
 
         if (cue == VoiceCueKind.Click)
@@ -207,7 +267,7 @@ public sealed class HouseAudioService : IDisposable
             {
                 if (_lastClickCueAtUtc != DateTimeOffset.MinValue && (now - _lastClickCueAtUtc) < ClickCooldown)
                 {
-                    return;
+                    return false;
                 }
 
                 _lastClickCueAtUtc = now;
@@ -222,11 +282,15 @@ public sealed class HouseAudioService : IDisposable
                 clipPath,
                 snapshot.Audio.Volume,
                 isHighPriority: IsHighPriorityCue(cue));
+            if (playedVoiceClip)
+            {
+                subtitle = ResolveSubtitle(cue, clipPath);
+            }
         }
 
         if (cue is VoiceCueKind.IdleHum or VoiceCueKind.IdleChat)
         {
-            return;
+            return playedVoiceClip;
         }
 
         // Play chime SFX only when no voice clip is playing so chimes do not overlap speech.
@@ -235,13 +299,20 @@ public sealed class HouseAudioService : IDisposable
             string sfxName = ProceduralSfxGenerator.GetSfxFileName(cue);
             if (_sfxFiles.TryGetValue(sfxName, out string? sfxPath) && File.Exists(sfxPath))
             {
-                PlayOnPlayer(isVoice: false, sfxPath, snapshot.Audio.Volume * 0.60, isHighPriority: false);
+                double vol = ComputeSfxVolume(snapshot.Audio, 1.0);
+                return PlayOnPlayer(isVoice: false, sfxPath, vol, isHighPriority: false);
             }
         }
+
+        return playedVoiceClip;
     }
 
-    public bool PlayVoiceCueWithCompletedCallback(VoiceCueKind cue, Action onCompleted)
+    public bool PlayVoiceCueWithCompletedCallback(VoiceCueKind cue, Action onCompleted) =>
+        PlayVoiceCueWithCompletedCallback(cue, onCompleted, out _);
+
+    public bool PlayVoiceCueWithCompletedCallback(VoiceCueKind cue, Action onCompleted, out string? subtitle)
     {
+        subtitle = null;
         ArgumentNullException.ThrowIfNull(onCompleted);
         SettingsSnapshot snapshot = _settings;
         if (_disposed || !snapshot.Audio.SoundEnabled || !snapshot.Audio.VoiceClipsEnabled)
@@ -265,10 +336,7 @@ public sealed class HouseAudioService : IDisposable
             return false;
         }
 
-        double clampedVolume = Math.Clamp(
-            double.IsFinite(snapshot.Audio.Volume) ? snapshot.Audio.Volume : AudioSettings.DefaultVolume,
-            0.0,
-            1.0);
+        double clampedVolume = ClampUnitVolume(snapshot.Audio.Volume, AudioSettings.DefaultVolume);
         bool isHighPriority = IsHighPriorityCue(cue);
         TimeSpan estimatedDuration = EstimateClipDuration(clipPath);
         bool started = false;
@@ -303,6 +371,11 @@ public sealed class HouseAudioService : IDisposable
                 started = false;
             }
         });
+
+        if (started)
+        {
+            subtitle = ResolveSubtitle(cue, clipPath);
+        }
 
         return started;
     }
@@ -418,6 +491,24 @@ public sealed class HouseAudioService : IDisposable
         });
     }
 
+    public void StopAmbient()
+    {
+        _activeAmbientMode = AudioSettings.DefaultAmbientMode;
+        RunOnDispatcher(() =>
+        {
+            try
+            {
+                DetachAmbientLoopHandler();
+                _ambientPlayer?.Stop();
+                _ambientPlayer?.Close();
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning($"Failed to stop ambient player: {ex.Message}");
+            }
+        });
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -426,15 +517,132 @@ public sealed class HouseAudioService : IDisposable
         }
 
         _disposed = true;
+        _activeAmbientMode = AudioSettings.DefaultAmbientMode;
         CancelActiveTts();
         ClearVoicePlaybackState();
         RunOnDispatcher(() =>
         {
             DetachVoiceCallback();
+            DetachAmbientLoopHandler();
             DisposePlayer(ref _voicePlayer);
             DisposePlayer(ref _sfxPlayer);
+            DisposePlayer(ref _ambientPlayer);
         });
     }
+
+    private void ApplyAmbientState(AudioSettings audio)
+    {
+        if (_disposed || !audio.SoundEnabled)
+        {
+            StopAmbient();
+            return;
+        }
+
+        string mode = AudioSettings.NormalizeAmbientMode(audio.AmbientMode);
+        if (string.Equals(mode, AudioSettings.DefaultAmbientMode, StringComparison.Ordinal))
+        {
+            StopAmbient();
+            return;
+        }
+
+        double ambientVolume = ClampUnitVolume(audio.AmbientVolume, AudioSettings.DefaultAmbientVolume)
+            * ClampUnitVolume(audio.Volume, AudioSettings.DefaultVolume);
+        if (ambientVolume <= 0.001)
+        {
+            StopAmbient();
+            return;
+        }
+
+        string? ambientPath;
+        try
+        {
+            ambientPath = ProceduralSfxGenerator.EnsureAmbientFile(mode, _sfxDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning($"Failed to prepare ambient file for '{mode}': {ex.Message}");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(ambientPath) || !File.Exists(ambientPath))
+        {
+            StopAmbient();
+            return;
+        }
+
+        string previousMode = _activeAmbientMode;
+        _activeAmbientMode = mode;
+
+        RunOnDispatcher(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                MediaPlayer player = _ambientPlayer ??= CreatePlayer("ambient");
+                if (string.Equals(previousMode, mode, StringComparison.Ordinal) && player.Source is not null)
+                {
+                    player.Volume = ambientVolume;
+                    return;
+                }
+
+                DetachAmbientLoopHandler();
+                player.Stop();
+                player.Close();
+
+                EventHandler loopHandler = (_, _) =>
+                {
+                    if (_disposed || _ambientPlayer is null)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        _ambientPlayer.Position = TimeSpan.Zero;
+                        _ambientPlayer.Play();
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace.TraceWarning($"Ambient loop restart failed: {ex.Message}");
+                    }
+                };
+                _ambientEndedHandler = loopHandler;
+                player.MediaEnded += loopHandler;
+
+                player.Volume = ambientVolume;
+                player.Open(new Uri(Path.GetFullPath(ambientPath), UriKind.Absolute));
+                player.Play();
+            }
+            catch (Exception ex)
+            {
+                DetachAmbientLoopHandler();
+                _activeAmbientMode = AudioSettings.DefaultAmbientMode;
+                Trace.TraceWarning($"Ambient playback failed ({ambientPath}): {ex.Message}");
+            }
+        });
+    }
+
+    private void DetachAmbientLoopHandler()
+    {
+        if (_ambientPlayer is not null && _ambientEndedHandler is not null)
+        {
+            _ambientPlayer.MediaEnded -= _ambientEndedHandler;
+        }
+
+        _ambientEndedHandler = null;
+    }
+
+    private static double ClampUnitVolume(double raw, double fallback) =>
+        Math.Clamp(double.IsFinite(raw) ? raw : fallback, 0.0, 1.0);
+
+    private static double ComputeSfxVolume(AudioSettings audio, double factor) =>
+        ClampUnitVolume(audio.Volume, AudioSettings.DefaultVolume)
+        * ClampUnitVolume(audio.SfxVolume, AudioSettings.DefaultSfxVolume)
+        * factor;
 
     private bool PlayOnPlayer(bool isVoice, string filePath, double volume, bool isHighPriority)
     {

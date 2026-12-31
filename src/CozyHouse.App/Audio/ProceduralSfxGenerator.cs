@@ -1,16 +1,21 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Reflection;
 using CozyHouse.Core.Domain;
 
 namespace CozyHouse.App.Audio;
 
 /// <summary>
 /// Generates tiny, warm wooden/chime 16-bit 22050 Hz mono PCM WAV sound effects locally
-/// so the cozy house has gentle audio feedback with zero bundled binary assets.
+/// and lazily extracts or synthesizes looping ambient tracks (rain, fireplace).
 /// </summary>
 public static class ProceduralSfxGenerator
 {
     public const int SampleRate = 22050;
+    public const string AmbientRainFileName = "ambient_rain.wav";
+    public const string AmbientFireplaceFileName = "ambient_fireplace.wav";
+    public const string EmbeddedRainResourceName = "CozyHouse.App.Assets.Audio.ambient_rain.wav";
+    public const int MaxAmbientWavBytes = 600 * 1024;
 
     public static string GetDefaultSfxDirectory()
     {
@@ -55,34 +60,179 @@ public static class ProceduralSfxGenerator
             string path = Path.Combine(targetDir, fileName);
             if (!File.Exists(path) || new FileInfo(path).Length < 44)
             {
-                byte[] wav = generator();
-                string tempPath = path + '.' + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    File.WriteAllBytes(tempPath, wav);
-                    File.Move(tempPath, path, overwrite: true);
-                }
-                catch
-                {
-                    try
-                    {
-                        if (File.Exists(tempPath))
-                        {
-                            File.Delete(tempPath);
-                        }
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                    }
-
-                    throw;
-                }
+                WriteFileAtomically(path, generator());
             }
 
             paths[fileName] = path;
         }
 
         return paths;
+    }
+
+    public static string? EnsureAmbientFile(string? ambientMode, string? directory = null)
+    {
+        string normalized = AudioSettings.NormalizeAmbientMode(ambientMode);
+        if (string.Equals(normalized, AudioSettings.DefaultAmbientMode, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        string targetDir = string.IsNullOrWhiteSpace(directory)
+            ? GetDefaultSfxDirectory()
+            : Path.GetFullPath(directory);
+        Directory.CreateDirectory(targetDir);
+
+        string fileName = normalized == "fireplace" ? AmbientFireplaceFileName : AmbientRainFileName;
+        string path = Path.Combine(targetDir, fileName);
+        if (File.Exists(path) && new FileInfo(path).Length >= 44)
+        {
+            return path;
+        }
+
+        byte[] wav = normalized == "fireplace"
+            ? GenerateFireplaceWav()
+            : LoadEmbeddedRainOrFallbackWav();
+
+        WriteFileAtomically(path, wav);
+        return path;
+    }
+
+    private static byte[] LoadEmbeddedRainOrFallbackWav()
+    {
+        try
+        {
+            Assembly assembly = typeof(ProceduralSfxGenerator).Assembly;
+            using Stream? stream = assembly.GetManifestResourceStream(EmbeddedRainResourceName);
+            if (stream is not null)
+            {
+                using var ms = new MemoryStream();
+                stream.CopyTo(ms);
+                byte[] bytes = ms.ToArray();
+                if (bytes.Length >= 44 && bytes.Length <= MaxAmbientWavBytes)
+                {
+                    return bytes;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+        }
+
+        return GenerateRainFallbackWav();
+    }
+
+    private static void WriteFileAtomically(string path, byte[] data)
+    {
+        string tempPath = path + '.' + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(tempPath, data);
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            throw;
+        }
+    }
+
+    public static byte[] GenerateFireplaceWav()
+    {
+        // 10-second loop at 22050 Hz 16-bit mono (~441 KB, strictly <= 600 KB).
+        const int durationSeconds = 10;
+        int totalSamples = SampleRate * durationSeconds;
+        int crossfadeSamples = SampleRate / 2;
+        var raw = new float[totalSamples + crossfadeSamples];
+        var rng = new Random(192837);
+
+        float brown = 0f;
+        float rumble = 0f;
+        float crackleEnv = 0f;
+        float crackleTonePhase = 0f;
+        float crackleFreq = 1800f;
+
+        for (int i = 0; i < raw.Length; i++)
+        {
+            float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+            // Warm brownian hearth roar
+            brown = Math.Clamp((brown + (0.045f * white)) / 1.045f, -1f, 1f);
+            rumble = (rumble * 0.992f) + (white * 0.008f);
+
+            // Slow breathing flame swell
+            float t = i / (float)SampleRate;
+            float swell = 0.72f + (0.28f * MathF.Sin(2f * MathF.PI * 0.2f * t + 0.5f * MathF.Sin(2f * MathF.PI * 0.1f * t)));
+
+            // Occasional gentle wood crackle / pop
+            if (rng.NextDouble() < 0.00055)
+            {
+                crackleEnv = 0.22f + (float)(rng.NextDouble() * 0.34);
+                crackleFreq = 1200f + (float)(rng.NextDouble() * 2200.0);
+            }
+
+            float crackle = 0f;
+            if (crackleEnv > 0.001f)
+            {
+                crackleTonePhase += (2f * MathF.PI * crackleFreq) / SampleRate;
+                crackle = (white * 0.55f + MathF.Sin(crackleTonePhase) * 0.45f) * crackleEnv;
+                crackleEnv *= 0.965f;
+            }
+
+            float sample = ((brown * 0.55f) + (rumble * 2.2f)) * swell + (crackle * 0.42f);
+            raw[i] = Math.Clamp(sample * 0.65f, -0.95f, 0.95f);
+        }
+
+        // Crossfade tail into head for a seamless loop.
+        var looped = new float[totalSamples];
+        Array.Copy(raw, looped, totalSamples);
+        for (int i = 0; i < crossfadeSamples; i++)
+        {
+            float mix = i / (float)crossfadeSamples;
+            float smooth = 0.5f - (0.5f * MathF.Cos(MathF.PI * mix));
+            looped[i] = (raw[totalSamples + i] * (1f - smooth)) + (raw[i] * smooth);
+        }
+
+        return BuildWavBytes(looped);
+    }
+
+    public static byte[] GenerateRainFallbackWav()
+    {
+        // 10-second gentle pink-ish rain loop (~441 KB, strictly <= 600 KB).
+        const int durationSeconds = 10;
+        int totalSamples = SampleRate * durationSeconds;
+        int crossfadeSamples = SampleRate / 2;
+        var raw = new float[totalSamples + crossfadeSamples];
+        var rng = new Random(918273);
+
+        float lp1 = 0f;
+        float lp2 = 0f;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            float white = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp1 = (lp1 * 0.88f) + (white * 0.12f);
+            lp2 = (lp2 * 0.97f) + (white * 0.03f);
+            float sample = ((lp1 * 0.55f) + (lp2 * 0.45f)) * 0.55f;
+            raw[i] = Math.Clamp(sample, -0.85f, 0.85f);
+        }
+
+        var looped = new float[totalSamples];
+        Array.Copy(raw, looped, totalSamples);
+        for (int i = 0; i < crossfadeSamples; i++)
+        {
+            float mix = i / (float)crossfadeSamples;
+            looped[i] = (raw[totalSamples + i] * (1f - mix)) + (raw[i] * mix);
+        }
+
+        return BuildWavBytes(looped);
     }
 
     public static byte[] BuildWavBytes(float[] samples, int sampleRate = SampleRate)

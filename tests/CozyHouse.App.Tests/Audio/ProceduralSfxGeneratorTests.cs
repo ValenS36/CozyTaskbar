@@ -86,4 +86,29 @@ public sealed class ProceduralSfxGeneratorTests : IDisposable
             Assert.True(files.ContainsKey(actual));
         }
     }
+
+    [Theory]
+    [InlineData("rain", ProceduralSfxGenerator.AmbientRainFileName)]
+    [InlineData("fireplace", ProceduralSfxGenerator.AmbientFireplaceFileName)]
+    public void EnsureAmbientFile_CreatesValidSmallLoopWav(string mode, string expectedFileName)
+    {
+        string? path = ProceduralSfxGenerator.EnsureAmbientFile(mode, _tempRoot);
+        Assert.NotNull(path);
+        Assert.Equal(expectedFileName, Path.GetFileName(path));
+        Assert.True(File.Exists(path));
+
+        byte[] bytes = File.ReadAllBytes(path!);
+        Assert.InRange(bytes.Length, 44 * 100, ProceduralSfxGenerator.MaxAmbientWavBytes);
+        Assert.Equal("RIFF", Encoding.ASCII.GetString(bytes, 0, 4));
+        Assert.Equal("WAVE", Encoding.ASCII.GetString(bytes, 8, 4));
+        Assert.Equal("fmt ", Encoding.ASCII.GetString(bytes, 12, 4));
+        Assert.Equal("data", Encoding.ASCII.GetString(bytes, 36, 4));
+    }
+
+    [Fact]
+    public void EnsureAmbientFile_ReturnsNullWhenOff()
+    {
+        Assert.Null(ProceduralSfxGenerator.EnsureAmbientFile("off", _tempRoot));
+        Assert.Null(ProceduralSfxGenerator.EnsureAmbientFile(null, _tempRoot));
+    }
 }

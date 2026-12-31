@@ -1,9 +1,10 @@
 using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using CozyHouse.App.Overlay;
+using CozyHouse.App.Productivity;
 using CozyHouse.Core.Ai;
 using CozyHouse.Core.Characters;
 using CozyHouse.Core.Domain;
@@ -56,6 +57,13 @@ public partial class SettingsWindow : Window
         new("male", "Laki-laki")
     ];
 
+    private static readonly AmbientModeOption[] AmbientModeOptions =
+    [
+        new("off", "Mati"),
+        new("rain", "Hujan Lembut"),
+        new("fireplace", "Perapian Hangat")
+    ];
+
     private readonly AiSettingsRepository _aiSettingsRepo;
     private readonly ISecretStore _secretStore;
     private readonly AiClientService _aiClient;
@@ -65,6 +73,7 @@ public partial class SettingsWindow : Window
     private readonly Func<string, (bool IsSuccess, string? ErrorMessage)>? _onCharacterSelected;
     private readonly AudioSettingsRepository? _audioSettingsRepo;
     private readonly TtsClientService? _ttsClient;
+    private readonly ISecretStore? _customTtsSecretStore;
     private readonly Func<string, bool>? _onPlayAudioFile;
     private readonly Action<AudioSettings>? _onAudioSettingsSaved;
 
@@ -92,7 +101,8 @@ public partial class SettingsWindow : Window
         AudioSettingsRepository? audioSettingsRepo = null,
         TtsClientService? ttsClient = null,
         Func<string, bool>? onPlayAudioFile = null,
-        Action<AudioSettings>? onAudioSettingsSaved = null)
+        Action<AudioSettings>? onAudioSettingsSaved = null,
+        ISecretStore? customTtsSecretStore = null)
     {
         ArgumentNullException.ThrowIfNull(aiSettingsRepo);
         ArgumentNullException.ThrowIfNull(secretStore);
@@ -108,6 +118,7 @@ public partial class SettingsWindow : Window
         _onCharacterSelected = onCharacterSelected;
         _audioSettingsRepo = audioSettingsRepo;
         _ttsClient = ttsClient;
+        _customTtsSecretStore = customTtsSecretStore;
         _onPlayAudioFile = onPlayAudioFile;
         _onAudioSettingsSaved = onAudioSettingsSaved;
         _activeCharacterId = string.IsNullOrWhiteSpace(activeCharacterId)
@@ -121,14 +132,17 @@ public partial class SettingsWindow : Window
 
         ProviderComboBox.ItemsSource = ProviderOptions;
         TtsProviderComboBox.ItemsSource = TtsProviderOptions;
+        AmbientModeComboBox.ItemsSource = AmbientModeOptions;
         VoiceDesignGenderComboBox.ItemsSource = VoiceGenderOptions;
         VoiceDesignGenderComboBox.SelectedIndex = 0;
         DataLocationTextBox.Text = GetDataDirectoryPath();
+        AutoStartWindowsCheckBox.IsChecked = WindowsAutoStartHelper.IsEnabled();
 
         LoadCurrentSettings();
         LoadCurrentAudioSettings();
         ApplyScaleHighlight(_currentScale);
         RefreshApiKeyStatus();
+        RefreshCustomTtsKeyStatus();
         UpdateProviderHints();
         UpdateTtsProviderUi();
         ValidateEndpointLive();
@@ -667,7 +681,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        MessageBoxResult choice = MessageBox.Show(
+        MessageBoxResult choice = CozyDialogWindow.Show(
             this,
             "Hapus API key yang tersimpan?",
             "Hapus API Key",
@@ -1245,11 +1259,26 @@ public partial class SettingsWindow : Window
         {
             SoundEnabledCheckBox.IsChecked = settings.SoundEnabled;
             VoiceClipsEnabledCheckBox.IsChecked = settings.VoiceClipsEnabled;
+            AutonomousActivityVoiceCheckBox.IsChecked = settings.AutonomousActivityVoiceEnabled;
             SfxEnabledCheckBox.IsChecked = settings.SfxEnabled;
             AutoSpeakChatCheckBox.IsChecked = settings.AutoSpeakChat;
             int pct = (int)Math.Round(Math.Clamp(settings.Volume, 0.0, 1.0) * 100.0);
             VolumeSlider.Value = pct;
             VolumePercentText.Text = $"{pct}%";
+
+            int sfxPct = (int)Math.Round(Math.Clamp(settings.SfxVolume, 0.0, 1.0) * 100.0);
+            SfxVolumeSlider.Value = sfxPct;
+            SfxVolumePercentText.Text = $"{sfxPct}%";
+
+            AmbientModeComboBox.SelectedValue = AudioSettings.NormalizeAmbientMode(settings.AmbientMode);
+            if (AmbientModeComboBox.SelectedIndex < 0)
+            {
+                AmbientModeComboBox.SelectedIndex = 0;
+            }
+
+            int ambientPct = (int)Math.Round(Math.Clamp(settings.AmbientVolume, 0.0, 1.0) * 100.0);
+            AmbientVolumeSlider.Value = ambientPct;
+            AmbientVolumePercentText.Text = $"{ambientPct}%";
 
             TtsProviderComboBox.SelectedValue = settings.TtsProvider;
             if (TtsProviderComboBox.SelectedIndex < 0)
@@ -1297,7 +1326,11 @@ public partial class SettingsWindow : Window
                 : TtsLanguageTextBox.Text.Trim(),
             TtsStyle: TtsStyleTextBox.Text.Trim(),
             CustomTtsEndpointUrl: CustomTtsEndpointTextBox.Text.Trim(),
-            MaxTtsChars: defaults.MaxTtsChars);
+            MaxTtsChars: defaults.MaxTtsChars,
+            AmbientMode: AudioSettings.NormalizeAmbientMode(AmbientModeComboBox.SelectedValue as string),
+            AmbientVolume: Math.Clamp(AmbientVolumeSlider.Value / 100.0, 0.0, 1.0),
+            SfxVolume: Math.Clamp(SfxVolumeSlider.Value / 100.0, 0.0, 1.0),
+            AutonomousActivityVoiceEnabled: AutonomousActivityVoiceCheckBox.IsChecked == true);
     }
 
     private void UpdateTtsProviderUi()
@@ -1367,6 +1400,141 @@ public partial class SettingsWindow : Window
 
         int pct = (int)Math.Round(Math.Clamp(e.NewValue, 0.0, 100.0));
         VolumePercentText.Text = $"{pct}%";
+    }
+
+    private void SfxVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SfxVolumePercentText is null)
+        {
+            return;
+        }
+
+        int pct = (int)Math.Round(Math.Clamp(e.NewValue, 0.0, 100.0));
+        SfxVolumePercentText.Text = $"{pct}%";
+    }
+
+    private void AmbientVolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (AmbientVolumePercentText is null)
+        {
+            return;
+        }
+
+        int pct = (int)Math.Round(Math.Clamp(e.NewValue, 0.0, 100.0));
+        AmbientVolumePercentText.Text = $"{pct}%";
+    }
+
+    private void AutoStartWindowsCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing || _isClosed)
+        {
+            return;
+        }
+
+        bool enable = AutoStartWindowsCheckBox.IsChecked == true;
+        try
+        {
+            bool ok = WindowsAutoStartHelper.SetEnabled(enable);
+            if (ok)
+            {
+                AutoStartStatusText.Text = enable
+                    ? "Aktif: Cozy Taskbar House akan berjalan otomatis saat masuk Windows."
+                    : "Nonaktif: aplikasi tidak berjalan otomatis saat startup.";
+            }
+            else
+            {
+                AutoStartStatusText.Text = "Tidak dapat mengubah pengaturan startup Windows pada lingkungan ini.";
+            }
+        }
+        catch (Exception ex)
+        {
+            AutoStartStatusText.Text = $"Gagal mengubah startup Windows: {ex.Message}";
+        }
+    }
+
+    private void RefreshCustomTtsKeyStatus()
+    {
+        if (_customTtsSecretStore is null)
+        {
+            CustomTtsKeyStatusText.Text = "Tidak tersedia";
+            SaveCustomTtsKeyButton.IsEnabled = false;
+            DeleteCustomTtsKeyButton.IsEnabled = false;
+            return;
+        }
+
+        SaveCustomTtsKeyButton.IsEnabled = true;
+        bool hasKey = _customTtsSecretStore.HasSecret && !string.IsNullOrWhiteSpace(_customTtsSecretStore.Load());
+        CustomTtsKeyStatusText.Text = hasKey ? "Tersimpan (DPAPI)" : "Opsional (belum diisi)";
+        CustomTtsKeyStatusText.Foreground = hasKey ? SuccessSageBrush : MutedTextBrush;
+        CustomTtsKeyBadge.Background = hasKey ? SuccessSurfaceBrush : BackgroundBrush;
+        CustomTtsKeyBadge.BorderBrush = hasKey ? SuccessSageBrush : SubtleBorderBrush;
+        DeleteCustomTtsKeyButton.IsEnabled = _customTtsSecretStore.HasSecret;
+    }
+
+    private void SaveCustomTtsKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _customTtsSecretStore is null)
+        {
+            return;
+        }
+
+        string trimmed = CustomTtsKeyPasswordBox.Password.Trim();
+        if (string.IsNullOrEmpty(trimmed) || !IsValidHeaderApiKey(trimmed))
+        {
+            CustomTtsKeyPasswordBox.Clear();
+            ShowAudioStatus("API key TTS kustom tidak valid (pastikan ASCII tanpa spasi).", StatusTone.Warning);
+            return;
+        }
+
+        try
+        {
+            _customTtsSecretStore.Save(trimmed);
+            ShowAudioStatus("API key TTS kustom berhasil disimpan di custom_tts_key.bin (DPAPI).", StatusTone.Success);
+        }
+        catch (Exception)
+        {
+            ShowAudioStatus("Gagal menyimpan API key TTS kustom.", StatusTone.Error);
+        }
+        finally
+        {
+            CustomTtsKeyPasswordBox.Clear();
+            RefreshCustomTtsKeyStatus();
+        }
+    }
+
+    private void DeleteCustomTtsKeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosed || _customTtsSecretStore is null)
+        {
+            return;
+        }
+
+        MessageBoxResult choice = CozyDialogWindow.Show(
+            this,
+            "Hapus API key TTS kustom yang tersimpan?",
+            "Hapus Key TTS Kustom",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+        if (choice != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        try
+        {
+            _customTtsSecretStore.Delete();
+            CustomTtsKeyPasswordBox.Clear();
+            ShowAudioStatus("API key TTS kustom dihapus.", StatusTone.Info);
+        }
+        catch (Exception)
+        {
+            ShowAudioStatus("Gagal menghapus API key TTS kustom.", StatusTone.Error);
+        }
+        finally
+        {
+            RefreshCustomTtsKeyStatus();
+        }
     }
 
     private void TtsProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1633,6 +1801,8 @@ public partial class SettingsWindow : Window
     private sealed record TtsProviderOption(TtsProviderKind Value, string Label);
 
     private sealed record VoiceGenderOption(string Value, string Label);
+
+    private sealed record AmbientModeOption(string Value, string Label);
 
     private sealed record CharacterOption(
         string CharacterId,

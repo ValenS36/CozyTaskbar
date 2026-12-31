@@ -37,12 +37,14 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Summary cards: coins and today's focus minutes -->
+                    <!-- Summary cards: coins, today's focus, weekly stats & streak -->
                     <Grid Grid.Row="0" Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="6" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="1.25*" />
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0"
@@ -50,14 +52,14 @@
                                 BorderBrush="{StaticResource CozyBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="4"
-                                Padding="10,6">
+                                Padding="8,6">
                             <StackPanel>
                                 <TextBlock Text="Saldo Koin"
-                                           FontSize="11"
+                                           FontSize="10.5"
                                            Foreground="{StaticResource CozyMutedTextBrush}" />
                                 <TextBlock x:Name="CoinBalanceText"
                                            Text="0 koin"
-                                           FontSize="16"
+                                           FontSize="14.5"
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource CozyAccentBrush}" />
                             </StackPanel>
@@ -68,49 +70,129 @@
                                 BorderBrush="{StaticResource CozyBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="4"
-                                Padding="10,6">
+                                Padding="8,6">
                             <StackPanel>
                                 <TextBlock Text="Fokus Hari Ini"
-                                           FontSize="11"
+                                           FontSize="10.5"
                                            Foreground="{StaticResource CozyMutedTextBrush}" />
                                 <TextBlock x:Name="TodayFocusMinutesText"
                                            Text="0 menit"
-                                           FontSize="16"
+                                           FontSize="14.5"
                                            FontWeight="SemiBold"
                                            Foreground="{StaticResource CozyTextBrush}" />
                             </StackPanel>
                         </Border>
+
+                        <Border Grid.Column="4"
+                                Background="{StaticResource CozySurfaceBrush}"
+                                BorderBrush="{StaticResource CozyBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="8,6">
+                            <StackPanel>
+                                <TextBlock Text="7 Hari &amp; Streak"
+                                           FontSize="10.5"
+                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                                <TextBlock x:Name="WeeklyFocusStatsText"
+                                           Text="0 mnt"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource CozySuccessBrush}" />
+                                <TextBlock x:Name="StudyStreakBadgeText"
+                                           Text="Streak 0 hari"
+                                           FontSize="10"
+                                           Foreground="{StaticResource CozyMutedTextBrush}" />
+                            </StackPanel>
+                        </Border>
                     </Grid>
 
-                    <!-- 4 Study technique presets -->
-                    <UniformGrid Grid.Row="1"
-                                 Columns="2"
-                                 Margin="0,0,0,8">
-                        <Button x:Name="PresetPomodoroButton"
-                                Content="Pomodoro 25/5"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Padding="6,4"
-                                Margin="0,0,3,4"
-                                Click="PresetPomodoroButton_Click" />
-                        <Button x:Name="Preset5217Button"
-                                Content="52/17"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Padding="6,4"
-                                Margin="3,0,0,4"
-                                Click="Preset5217Button_Click" />
-                        <Button x:Name="PresetDeepWorkButton"
-                                Content="Deep Work 50/10"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Padding="6,4"
-                                Margin="0,0,3,0"
-                                Click="PresetDeepWorkButton_Click" />
-                        <Button x:Name="PresetFlowtimeButton"
-                                Content="Flowtime"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                Padding="6,4"
-                                Margin="3,0,0,0"
-                                Click="PresetFlowtimeButton_Click" />
-                    </UniformGrid>
+                    <!-- 4 Study technique presets + custom duration -->
+                    <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                        <UniformGrid Columns="2" Margin="0,0,0,5">
+                            <Button x:Name="PresetPomodoroButton"
+                                    Content="Pomodoro 25/5"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="6,4"
+                                    Margin="0,0,3,4"
+                                    Click="PresetPomodoroButton_Click" />
+                            <Button x:Name="Preset5217Button"
+                                    Content="52/17"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="6,4"
+                                    Margin="3,0,0,4"
+                                    Click="Preset5217Button_Click" />
+                            <Button x:Name="PresetDeepWorkButton"
+                                    Content="Deep Work 50/10"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="6,4"
+                                    Margin="0,0,3,0"
+                                    Click="PresetDeepWorkButton_Click" />
+                            <Button x:Name="PresetFlowtimeButton"
+                                    Content="Flowtime"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="6,4"
+                                    Margin="3,0,0,0"
+                                    Click="PresetFlowtimeButton_Click" />
+                        </UniformGrid>
+
+                        <Border Background="{StaticResource CozySurfaceBrush}"
+                                BorderBrush="{StaticResource CozySubtleBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="8,5">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="48" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="42" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Kustom:"
+                                           FontSize="11"
+                                           Foreground="{StaticResource CozyMutedTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,6,0" />
+                                <TextBox x:Name="CustomFocusMinutesTextBox"
+                                         Grid.Column="1"
+                                         Style="{StaticResource CozyTextBoxStyle}"
+                                         Text="35"
+                                         MaxLength="3"
+                                         Padding="4,2"
+                                         FontSize="11"
+                                         ToolTip="Durasi fokus (1-180 menit)" />
+                                <TextBlock Grid.Column="2"
+                                           Text="mnt /"
+                                           FontSize="11"
+                                           Foreground="{StaticResource CozyMutedTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="5,0,5,0" />
+                                <TextBox x:Name="CustomBreakMinutesTextBox"
+                                         Grid.Column="3"
+                                         Style="{StaticResource CozyTextBoxStyle}"
+                                         Text="7"
+                                         MaxLength="2"
+                                         Padding="4,2"
+                                         FontSize="11"
+                                         ToolTip="Durasi istirahat (1-60 menit)" />
+                                <TextBlock Grid.Column="4"
+                                           Text="mnt"
+                                           FontSize="11"
+                                           Foreground="{StaticResource CozyMutedTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="5,0,6,0" />
+                                <Button x:Name="StartCustomFocusButton"
+                                        Grid.Column="5"
+                                        Content="Mulai Kustom"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        FontSize="11"
+                                        Padding="8,3"
+                                        Click="StartCustomFocusButton_Click" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
 
                     <!-- Big timer readout and phase badge -->
                     <Border Grid.Row="2"

@@ -66,7 +66,17 @@
                                    Text="Siap"
                                    FontSize="11"
                                    Foreground="{StaticResource CozyMutedTextBrush}"
-                                   TextTrimming="CharacterEllipsis" />
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="OpenSettingsButton"
+                                Content="Buka Pengaturan"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                FontSize="10"
+                                Padding="6,1"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed"
+                                Click="OpenSettingsButton_Click" />
                     </StackPanel>
                 </StackPanel>
 
@@ -132,18 +142,26 @@
                                                 <TextBlock Text="{Binding TimeLabel}"
                                                            FontSize="10"
                                                            Foreground="{StaticResource CozyMutedTextBrush}" />
-                                                <Button Content="🔊"
-                                                        Visibility="{Binding SpeakButtonVisibility}"
+                                                <Button Visibility="{Binding SpeakButtonVisibility}"
                                                         Tag="{Binding Content}"
                                                         ToolTip="Bacakan balasan ini dengan suara TTS"
                                                         Background="Transparent"
                                                         BorderThickness="0"
                                                         Foreground="{StaticResource CozyAccentBrush}"
-                                                        FontSize="10"
-                                                        Padding="4,0"
+                                                        Padding="4,1"
                                                         Margin="4,-1,0,0"
                                                         Cursor="Hand"
-                                                        Click="SpeakBubbleButton_Click" />
+                                                        Click="SpeakBubbleButton_Click">
+                                                    <Path Width="11"
+                                                          Height="11"
+                                                          Stretch="Uniform"
+                                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                          StrokeThickness="1.3"
+                                                          StrokeStartLineCap="Round"
+                                                          StrokeEndLineCap="Round"
+                                                          StrokeLineJoin="Round"
+                                                          Data="M 1.5,4.5 L 3.8,4.5 L 6.5,2.2 L 6.5,9.8 L 3.8,7.5 L 1.5,7.5 Z M 8.3,4.1 A 2.8,2.8 0 0 1 8.3,7.9 M 9.8,2.5 A 4.8,4.8 0 0 1 9.8,9.5" />
+                                                </Button>
                                             </StackPanel>
                                             <TextBlock Text="{Binding Content}"
                                                        FontSize="12.5"

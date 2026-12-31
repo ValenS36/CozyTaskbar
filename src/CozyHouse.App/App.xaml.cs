@@ -14,13 +14,16 @@ using CozyHouse.App.Overlay;
 using CozyHouse.App.Productivity;
 using CozyHouse.App.Rendering;
 using CozyHouse.App.Settings;
+using CozyHouse.App.Social;
 using CozyHouse.Core.Ai;
 using CozyHouse.Core.Characters;
 using CozyHouse.Core.Decor;
 using CozyHouse.Core.Domain;
+using CozyHouse.Core.Domain.Social;
 using CozyHouse.Core.Persistence;
 using CozyHouse.Core.Productivity;
 using CozyHouse.Core.Simulation;
+using CozyHouse.Core.Social;
 using WpfApplication = System.Windows.Application;
 
 namespace CozyHouse.App;
@@ -33,10 +36,15 @@ namespace CozyHouse.App;
 public partial class App : WpfApplication
 {
     private const string SingleInstanceMutexName = @"Local\CozyTaskbarHouse_SingleInstance_v1";
+    private const string OnboardingShownSettingKey = "onboarding_shown";
+    private static readonly TimeSpan AutonomousVoiceCooldown = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan SocialPollInterval = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan GuestVisitorDisplayDuration = TimeSpan.FromSeconds(45);
 
     private Mutex? _singleInstanceMutex;
     private bool _ownsSingleInstanceMutex;
     private bool _exceptionHandlersRegistered;
+    private HouseDatabase? _database;
     private HouseSceneRenderer? _renderer;
     private OverlayWindow? _overlayWindow;
     private TrayIconController? _trayController;
@@ -46,15 +54,20 @@ public partial class App : WpfApplication
     private StudyTimerService? _studyTimerService;
     private StudySessionRepository? _studySessionRepository;
     private CoinLedgerRepository? _coinLedgerRepository;
+    private CompanionBondRepository? _companionBondRepository;
     private DecorRepository? _decorRepository;
     private ShopAndDecorService? _shopAndDecorService;
     private EconomyAndTaskService? _economyAndTaskService;
     private NotesService? _notesService;
     private BookshelfService? _bookshelfService;
+    private SocialRepository? _socialRepository;
+    private HttpSocialSyncService? _socialSyncService;
+    private DpapiSecretStore? _socialTokenStore;
     private AiSettingsRepository? _aiSettingsRepository;
     private AudioSettingsRepository? _audioSettingsRepository;
     private ChatMessageRepository? _chatMessageRepository;
     private DpapiSecretStore? _secretStore;
+    private DpapiSecretStore? _customTtsSecretStore;
     private AiClientService? _aiClientService;
     private TtsClientService? _ttsClientService;
     private HouseAudioService? _audioService;
@@ -68,12 +81,24 @@ public partial class App : WpfApplication
     private EventHandler? _openSettingsClosedHandler;
     private ShopAndDecorWindow? _openShopDecorWindow;
     private EventHandler? _openShopDecorClosedHandler;
+    private FocusAndTasksWindow? _openFocusWindow;
+    private EventHandler? _openFocusClosedHandler;
+    private BookshelfWindow? _openBookshelfWindow;
+    private EventHandler? _openBookshelfClosedHandler;
+    private FriendsWindow? _openFriendsWindow;
+    private EventHandler? _openFriendsClosedHandler;
     private IClock? _clock;
     private string? _coversDirectory;
     private DispatcherTimer? _focusTickTimer;
     private DispatcherTimer? _startupGreetingTimer;
     private DispatcherTimer? _goodbyeTimeoutTimer;
+    private DispatcherTimer? _socialPollTimer;
+    private DispatcherTimer? _guestClearTimer;
+    private DateTimeOffset _lastAutonomousVoiceAtUtc = DateTimeOffset.MinValue;
+    private readonly HashSet<string> _seenVisitIds = new(StringComparer.Ordinal);
     private readonly Dictionary<RoomId, int> _placedDecorCountsByRoom = new();
+    private bool _isOnboardingPending;
+    private bool _isSocialPolling;
     private bool _isGoodbyeExiting;
     private bool _cleanedUp;
 
@@ -100,16 +125,19 @@ public partial class App : WpfApplication
         {
             var database = new HouseDatabase(HouseDatabase.GetDefaultDbPath());
             database.Initialize();
+            _database = database;
 
             var settingsRepository = new SettingsRepository(database);
             var characterStateRepository = new CharacterStateRepository(database);
             _coinLedgerRepository = new CoinLedgerRepository(database);
+            _companionBondRepository = new CompanionBondRepository(database);
             _decorRepository = new DecorRepository(database);
             _decorRepository.SeedDefaultCatalog();
             var taskRepository = new TaskRepository(database);
             _studySessionRepository = new StudySessionRepository(database);
             var notesRepository = new NotesRepository(database);
             var booksRepository = new BooksRepository(database);
+            _socialRepository = new SocialRepository(database);
             _aiSettingsRepository = new AiSettingsRepository(database);
             _audioSettingsRepository = new AudioSettingsRepository(database);
             _chatMessageRepository = new ChatMessageRepository(database);
@@ -117,19 +145,29 @@ public partial class App : WpfApplication
             var clock = new SystemClock();
             _clock = clock;
             _charactersDirectory = CharacterPackScanner.GetDefaultCharactersDirectory();
+            _companionBondRepository.RecordInteraction(CompanionBondKind.DailyLogin, clock.Now.ToLocalTime());
+            _isOnboardingPending = !ReadOnboardingShownFlag();
 
             OverlaySettings loadedSettings = settingsRepository.Load();
             CharacterState loadedCharacter = characterStateRepository.Load();
             _aiSettings = _aiSettingsRepository.Load();
             _audioSettings = _audioSettingsRepository.Load();
+            string dataDir = Path.GetDirectoryName(HouseDatabase.GetDefaultDbPath())
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CozyTaskbarHouse", "data");
             _secretStore = new DpapiSecretStore(DpapiSecretStore.GetDefaultSecretPath());
+            _customTtsSecretStore = new DpapiSecretStore(Path.Combine(dataDir, "custom_tts_key.bin"));
+            _socialTokenStore = new DpapiSecretStore(Path.Combine(dataDir, HttpSocialSyncService.DefaultTokenFileName));
             _httpClient = new HttpClient(new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
                 PooledConnectionLifetime = TimeSpan.FromMinutes(15)
             });
             _aiClientService = new AiClientService(_httpClient, _secretStore);
-            _ttsClientService = new TtsClientService(_httpClient, _secretStore);
+            _ttsClientService = new TtsClientService(_httpClient, _secretStore, _customTtsSecretStore);
+            _socialSyncService = new HttpSocialSyncService(
+                _httpClient,
+                _socialTokenStore,
+                () => _socialRepository?.LoadSettings() ?? new SocialSettings(false, string.Empty, string.Empty, string.Empty, false));
             _audioService = new HouseAudioService(
                 Dispatcher,
                 _ttsClientService,
@@ -165,6 +203,7 @@ public partial class App : WpfApplication
                 new SystemRandomSource(),
                 clampedSettings.StartRoom,
                 loadedCharacter);
+            _engine.AutonomousActivityStarted += OnAutonomousActivityStarted;
 
             _economyAndTaskService = new EconomyAndTaskService(
                 database,
@@ -205,7 +244,9 @@ public partial class App : WpfApplication
                 characterStateRepository,
                 clampedSettings,
                 _audioSettings.SoundEnabled,
-                _coinLedgerRepository.GetBalance());
+                _coinLedgerRepository.GetBalance(),
+                _audioSettings.AmbientMode);
+            _overlayWindow.SetVoiceCueHandler(PlayCueAndGetSubtitle);
 
             foreach (RoomId room in Enum.GetValues<RoomId>())
             {
@@ -216,18 +257,22 @@ public partial class App : WpfApplication
 
             LoadInitialActiveCharacter();
 
-            _trayController = new TrayIconController(clampedSettings.Scale);
+            _trayController = new TrayIconController(clampedSettings.Scale, _audioSettings.SoundEnabled);
 
             _trayController.ToggleVisibilityRequested += OnToggleVisibilityRequested;
             _trayController.ScaleRequested += OnScaleRequested;
             _trayController.ResetPositionRequested += OnResetPositionRequested;
             _trayController.ExitRequested += OnExitRequested;
+            _trayController.ToolRequested += OnToolRequested;
+            _trayController.SoundToggleRequested += OnOverlaySoundToggleRequested;
             _overlayWindow.ScaleChanged += OnWindowScaleChanged;
             _overlayWindow.HiddenStateChanged += OnWindowHiddenStateChanged;
             _overlayWindow.ToolRequested += OnToolRequested;
             _overlayWindow.SoundToggleRequested += OnOverlaySoundToggleRequested;
+            _overlayWindow.AmbientCycleRequested += OnOverlayAmbientCycleRequested;
             _overlayWindow.VoiceCueTriggered += OnOverlayVoiceCueTriggered;
             _overlayWindow.UiClickSfxRequested += OnOverlayUiClickSfxRequested;
+            _overlayWindow.HeadpatTriggered += OnOverlayHeadpatTriggered;
 
             _focusTickTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
             {
@@ -235,6 +280,13 @@ public partial class App : WpfApplication
             };
             _focusTickTimer.Tick += OnFocusTimerTick;
             _focusTickTimer.Start();
+
+            _socialPollTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = SocialPollInterval
+            };
+            _socialPollTimer.Tick += OnSocialPollTimerTick;
+            UpdateSocialPollingState();
 
             MainWindow = _overlayWindow;
             _overlayWindow.Show();
@@ -368,7 +420,7 @@ public partial class App : WpfApplication
 
     private void DisposeResources()
     {
-        RunCleanupSafe("stop focus tick timer", () =>
+        RunCleanupSafe("stop focus and social timers", () =>
         {
             if (_focusTickTimer is not null)
             {
@@ -376,6 +428,15 @@ public partial class App : WpfApplication
                 _focusTickTimer.Tick -= OnFocusTimerTick;
                 _focusTickTimer = null;
             }
+
+            if (_socialPollTimer is not null)
+            {
+                _socialPollTimer.Stop();
+                _socialPollTimer.Tick -= OnSocialPollTimerTick;
+                _socialPollTimer = null;
+            }
+
+            StopGuestClearTimer();
         });
 
         RunCleanupSafe("stop startup and goodbye timers", () =>
@@ -404,14 +465,25 @@ public partial class App : WpfApplication
             }
         });
 
+        RunCleanupSafe("detach engine events", () =>
+        {
+            if (_engine is not null)
+            {
+                _engine.AutonomousActivityStarted -= OnAutonomousActivityStarted;
+            }
+        });
+
         RunCleanupSafe("detach overlay tool event", () =>
         {
             if (_overlayWindow is not null)
             {
+                _overlayWindow.SetVoiceCueHandler(null);
                 _overlayWindow.ToolRequested -= OnToolRequested;
                 _overlayWindow.SoundToggleRequested -= OnOverlaySoundToggleRequested;
+                _overlayWindow.AmbientCycleRequested -= OnOverlayAmbientCycleRequested;
                 _overlayWindow.VoiceCueTriggered -= OnOverlayVoiceCueTriggered;
                 _overlayWindow.UiClickSfxRequested -= OnOverlayUiClickSfxRequested;
+                _overlayWindow.HeadpatTriggered -= OnOverlayHeadpatTriggered;
             }
         });
 
@@ -420,6 +492,9 @@ public partial class App : WpfApplication
             DetachChatWindowEvents();
             DetachSettingsWindowEvents();
             DetachShopDecorWindowEvents();
+            DetachFocusWindowEvents();
+            DetachBookshelfWindowEvents();
+            DetachFriendsWindowEvents();
         });
 
         RunCleanupSafe("dispose tray controller", () =>
@@ -430,6 +505,8 @@ public partial class App : WpfApplication
                 _trayController.ScaleRequested -= OnScaleRequested;
                 _trayController.ResetPositionRequested -= OnResetPositionRequested;
                 _trayController.ExitRequested -= OnExitRequested;
+                _trayController.ToolRequested -= OnToolRequested;
+                _trayController.SoundToggleRequested -= OnOverlaySoundToggleRequested;
                 _trayController.Dispose();
                 _trayController = null;
             }
@@ -545,8 +622,115 @@ public partial class App : WpfApplication
     private void OnStartupGreetingTimerTick(object? sender, EventArgs e)
     {
         StopStartupGreetingTimer();
-        _overlayWindow?.ShowNotificationBubble("Selamat datang kembali~");
-        _audioService?.PlayCue(VoiceCueKind.AppStartup);
+        string? subtitle = PlayCueAndGetSubtitle(VoiceCueKind.AppStartup);
+        if (_isOnboardingPending)
+        {
+            _isOnboardingPending = false;
+            WriteOnboardingShownFlag();
+            _overlayWindow?.ShowNotificationBubble("Klik ☰ untuk menu, seret bar bawah untuk geser rumah~");
+            return;
+        }
+
+        _overlayWindow?.ShowNotificationBubble(!string.IsNullOrWhiteSpace(subtitle) ? subtitle : "Selamat datang kembali~");
+    }
+
+    private void OnAutonomousActivityStarted(object? sender, CharacterFsmState state)
+    {
+        if (!_audioSettings.AutonomousActivityVoiceEnabled || !_audioSettings.SoundEnabled)
+        {
+            return;
+        }
+
+        if (_overlayWindow is null || _overlayWindow.IsHidden)
+        {
+            return;
+        }
+
+        VoiceCueKind? cue = state switch
+        {
+            CharacterFsmState.Cook => VoiceCueKind.Cook,
+            CharacterFsmState.Eat => VoiceCueKind.Eat,
+            CharacterFsmState.Study => VoiceCueKind.Study,
+            CharacterFsmState.Sleep => VoiceCueKind.Sleep,
+            CharacterFsmState.TendGarden => VoiceCueKind.TendGarden,
+            _ => null
+        };
+        if (cue is null)
+        {
+            return;
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (_lastAutonomousVoiceAtUtc != DateTimeOffset.MinValue &&
+            (now - _lastAutonomousVoiceAtUtc) < AutonomousVoiceCooldown)
+        {
+            return;
+        }
+
+        _lastAutonomousVoiceAtUtc = now;
+        string? subtitle = PlayCueAndGetSubtitle(cue.Value);
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            _overlayWindow.ShowNotificationBubble(subtitle);
+        }
+    }
+
+    private void OnOverlayHeadpatTriggered(object? sender, EventArgs e) =>
+        RecordBondSafe(CompanionBondKind.Headpat);
+
+    private void RecordBondSafe(CompanionBondKind kind)
+    {
+        try
+        {
+            _companionBondRepository?.RecordInteraction(kind, _clock?.Now.ToLocalTime() ?? DateTimeOffset.Now);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Failed to record companion bond interaction ({kind}): {ex.Message}");
+        }
+    }
+
+    private bool ReadOnboardingShownFlag()
+    {
+        if (_database is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            using var connection = _database.OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT value FROM settings WHERE key = $key;";
+            cmd.Parameters.AddWithValue("$key", OnboardingShownSettingKey);
+            return string.Equals(cmd.ExecuteScalar() as string, "true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Failed to read onboarding flag: {ex.Message}");
+            return true;
+        }
+    }
+
+    private void WriteOnboardingShownFlag()
+    {
+        if (_database is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var connection = _database.OpenConnection();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "INSERT OR REPLACE INTO settings (key, value) VALUES ($key, 'true');";
+            cmd.Parameters.AddWithValue("$key", OnboardingShownSettingKey);
+            cmd.ExecuteNonQuery();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Failed to persist onboarding flag: {ex.Message}");
+        }
     }
 
     private void StopStartupGreetingTimer()
@@ -596,6 +780,7 @@ public partial class App : WpfApplication
 
     private void OnStudyFocusCompleted(object? sender, StudySessionRecord record)
     {
+        RecordBondSafe(CompanionBondKind.FocusCompleted);
         string message = record.CoinsEarned > 0
             ? $"Sesi fokus selesai! +{record.CoinsEarned} koin."
             : "Sesi fokus selesai!";
@@ -649,14 +834,16 @@ public partial class App : WpfApplication
             case "bookshelf":
                 if (_bookshelfService is not null && _coversDirectory is not null)
                 {
-                    _toolWindowManager.ShowOrActivate(
+                    BookshelfWindow bookshelfWindow = _toolWindowManager.ShowOrActivate(
                         "bookshelf",
                         () => new BookshelfWindow(_bookshelfService, _coversDirectory));
+                    AttachBookshelfWindowEvents(bookshelfWindow);
                 }
                 break;
 
             case "study_desk":
             case "note_board":
+            case "notes":
                 if (_notesService is not null)
                 {
                     _toolWindowManager.ShowOrActivate(
@@ -680,8 +867,13 @@ public partial class App : WpfApplication
                             _economyAndTaskService,
                             _clock,
                             _coinLedgerRepository));
+                    AttachFocusWindowEvents(window);
                     window.SelectTab("focus");
                 }
+                break;
+
+            case "friends":
+                OpenFriendsWindow();
                 break;
 
             case "chat":
@@ -727,7 +919,8 @@ public partial class App : WpfApplication
                 _activeCharacterId,
                 BuildAiHouseContext,
                 () => _secretStore.HasSecret,
-                _audioService is null ? null : (text, ct) => _audioService.SpeakTextAsync(text, ct)));
+                _audioService is null ? null : (text, ct) => _audioService.SpeakTextAsync(text, ct),
+                OpenSettingsWindow));
 
         AttachChatWindowEvents(window);
     }
@@ -767,8 +960,11 @@ public partial class App : WpfApplication
         }
     }
 
-    private void OnCharacterAiReplied(object? sender, string summary) =>
+    private void OnCharacterAiReplied(object? sender, string summary)
+    {
+        RecordBondSafe(CompanionBondKind.Chat);
         _overlayWindow?.HandleCharacterAiReply(summary);
+    }
 
     private void OnCharacterAiRepliedFullText(object? sender, string fullText)
     {
@@ -810,9 +1006,45 @@ public partial class App : WpfApplication
         _audioSettingsRepository?.Save(_audioSettings);
         _audioService?.UpdateSettings(_audioSettings, _aiSettings);
         _overlayWindow?.SetSoundEnabledDisplay(_audioSettings.SoundEnabled);
+        _trayController?.UpdateSoundEnabled(_audioSettings.SoundEnabled);
         _openSettingsWindow?.UpdateSoundEnabledDisplay(_audioSettings.SoundEnabled);
         _overlayWindow?.ShowNotificationBubble(
             _audioSettings.SoundEnabled ? "Suara diaktifkan." : "Suara dibisukan.");
+    }
+
+    private void OnOverlayAmbientCycleRequested(object? sender, EventArgs e)
+    {
+        string current = AudioSettings.NormalizeAmbientMode(_audioSettings.AmbientMode);
+        string next = current switch
+        {
+            "off" => "rain",
+            "rain" => "fireplace",
+            _ => "off"
+        };
+
+        _audioSettings = _audioSettings with { AmbientMode = next };
+        _audioSettingsRepository?.Save(_audioSettings);
+        _audioService?.UpdateSettings(_audioSettings, _aiSettings);
+        _overlayWindow?.SetAmbientModeDisplay(next);
+
+        string label = next switch
+        {
+            "rain" => "Ambient: Hujan lembut",
+            "fireplace" => "Ambient: Perapian hangat",
+            _ => "Ambient: Mati"
+        };
+        _overlayWindow?.ShowNotificationBubble(label);
+    }
+
+    private string? PlayCueAndGetSubtitle(VoiceCueKind cue)
+    {
+        if (_audioService is null)
+        {
+            return null;
+        }
+
+        _audioService.PlayCueWithSubtitle(cue, out string? subtitle);
+        return subtitle;
     }
 
     private void OnOverlayVoiceCueTriggered(object? sender, VoiceCueKind cue) =>
@@ -847,7 +1079,8 @@ public partial class App : WpfApplication
                 _audioSettingsRepository,
                 _ttsClientService,
                 path => _audioService?.PlayFile(path) == true,
-                OnAudioSettingsSaved));
+                OnAudioSettingsSaved,
+                _customTtsSecretStore));
 
         AttachSettingsWindowEvents(window);
     }
@@ -952,6 +1185,7 @@ public partial class App : WpfApplication
         {
             _activeCharacterId = CharacterPackValidator.StarterCharacterId;
             _audioService?.SetCharacterVoiceClips(null);
+            _audioService?.SetCharacterVoiceSubtitles(null);
             return;
         }
 
@@ -960,6 +1194,7 @@ public partial class App : WpfApplication
         {
             _overlayWindow.SetActiveCharacterSpriteSet(spriteSet);
             _audioService?.SetCharacterVoiceClips(packInfo?.ResolvedVoiceFiles);
+            _audioService?.SetCharacterVoiceSubtitles(packInfo?.Manifest.Voice?.Subtitles);
             return;
         }
 
@@ -967,6 +1202,7 @@ public partial class App : WpfApplication
             $"Failed to load saved custom character '{_activeCharacterId}', falling back to starter: {errorMessage}");
         _activeCharacterId = CharacterPackValidator.StarterCharacterId;
         _audioService?.SetCharacterVoiceClips(null);
+        _audioService?.SetCharacterVoiceSubtitles(null);
         _overlayWindow.SetActiveCharacterId(_activeCharacterId);
     }
 
@@ -985,6 +1221,7 @@ public partial class App : WpfApplication
         {
             _overlayWindow.SetActiveCharacterSpriteSet(null);
             _audioService?.SetCharacterVoiceClips(null);
+            _audioService?.SetCharacterVoiceSubtitles(null);
             _activeCharacterId = CharacterPackValidator.StarterCharacterId;
             _overlayWindow.SetActiveCharacterId(_activeCharacterId);
             return (true, null);
@@ -998,6 +1235,7 @@ public partial class App : WpfApplication
 
         _overlayWindow.SetActiveCharacterSpriteSet(spriteSet);
         _audioService?.SetCharacterVoiceClips(packInfo?.ResolvedVoiceFiles);
+        _audioService?.SetCharacterVoiceSubtitles(packInfo?.Manifest.Voice?.Subtitles);
         _activeCharacterId = normalized;
         _overlayWindow.SetActiveCharacterId(_activeCharacterId);
         return (true, null);
@@ -1078,13 +1316,316 @@ public partial class App : WpfApplication
         _audioSettings = savedAudio;
         _audioService?.UpdateSettings(_audioSettings, _aiSettings);
         _overlayWindow?.SetSoundEnabledDisplay(_audioSettings.SoundEnabled);
+        _overlayWindow?.SetAmbientModeDisplay(_audioSettings.AmbientMode);
+        _trayController?.UpdateSoundEnabled(_audioSettings.SoundEnabled);
     }
 
-    private AiHouseContext BuildAiHouseContext() => new(
-        LocalNow: _clock?.Now.ToLocalTime() ?? DateTimeOffset.Now,
-        CurrentRoom: _engine?.ActiveViewedRoom ?? RoomId.Bedroom,
-        FsmState: _engine?.CharacterState ?? CharacterFsmState.Idle,
-        Settings: _aiSettings);
+    private AiHouseContext BuildAiHouseContext()
+    {
+        DateTimeOffset now = _clock?.Now.ToLocalTime() ?? DateTimeOffset.Now;
+        int todayFocusMinutes = _studySessionRepository?.GetTotalFocusMinutesToday(now) ?? 0;
+        int coinBalance = _coinLedgerRepository?.GetBalance() ?? 0;
+        CompanionBondState? bond = _companionBondRepository?.Load();
+
+        string? pendingTasksSummary = null;
+        if (_economyAndTaskService is not null)
+        {
+            IReadOnlyList<TaskItem> activeTasks = _economyAndTaskService.ListTasks(includeCompleted: false);
+            if (activeTasks.Count > 0)
+            {
+                pendingTasksSummary = string.Join(", ", activeTasks.Take(5).Select(t => t.Title));
+            }
+        }
+
+        string? recentBooksSummary = null;
+        if (_bookshelfService is not null)
+        {
+            IReadOnlyList<BookRecord> books = _bookshelfService.ListBooks(BookStatus.Reading, null, null);
+            if (books.Count == 0)
+            {
+                books = _bookshelfService.ListBooks(null, null, null);
+            }
+
+            if (books.Count > 0)
+            {
+                recentBooksSummary = string.Join(", ", books.Take(3).Select(b => b.Title));
+            }
+        }
+
+        return new AiHouseContext(
+            LocalNow: now,
+            CurrentRoom: _engine?.ActiveViewedRoom ?? RoomId.Bedroom,
+            FsmState: _engine?.CharacterState ?? CharacterFsmState.Idle,
+            Settings: _aiSettings,
+            TodayFocusMinutes: todayFocusMinutes,
+            CoinBalance: coinBalance,
+            PendingTasksSummary: pendingTasksSummary,
+            BondLevel: bond?.BondLevel ?? 1,
+            StreakDays: bond?.CurrentStreakDays ?? 0,
+            RecentBooksSummary: recentBooksSummary);
+    }
+
+    private void AttachFocusWindowEvents(FocusAndTasksWindow window)
+    {
+        if (ReferenceEquals(_openFocusWindow, window))
+        {
+            return;
+        }
+
+        DetachFocusWindowEvents();
+        _openFocusWindow = window;
+        _openFocusClosedHandler = (_, _) => DetachFocusWindowEvents();
+        window.TaskCompleted += OnFocusTaskCompleted;
+        window.Closed += _openFocusClosedHandler;
+    }
+
+    private void DetachFocusWindowEvents()
+    {
+        if (_openFocusWindow is null)
+        {
+            return;
+        }
+
+        FocusAndTasksWindow window = _openFocusWindow;
+        EventHandler? closedHandler = _openFocusClosedHandler;
+        _openFocusWindow = null;
+        _openFocusClosedHandler = null;
+
+        window.TaskCompleted -= OnFocusTaskCompleted;
+        if (closedHandler is not null)
+        {
+            window.Closed -= closedHandler;
+        }
+    }
+
+    private void OnFocusTaskCompleted(object? sender, string taskId) =>
+        RecordBondSafe(CompanionBondKind.TaskCompleted);
+
+    private void AttachBookshelfWindowEvents(BookshelfWindow window)
+    {
+        if (ReferenceEquals(_openBookshelfWindow, window))
+        {
+            return;
+        }
+
+        DetachBookshelfWindowEvents();
+        _openBookshelfWindow = window;
+        _openBookshelfClosedHandler = (_, _) => DetachBookshelfWindowEvents();
+        window.BookFinished += OnBookFinished;
+        window.Closed += _openBookshelfClosedHandler;
+    }
+
+    private void DetachBookshelfWindowEvents()
+    {
+        if (_openBookshelfWindow is null)
+        {
+            return;
+        }
+
+        BookshelfWindow window = _openBookshelfWindow;
+        EventHandler? closedHandler = _openBookshelfClosedHandler;
+        _openBookshelfWindow = null;
+        _openBookshelfClosedHandler = null;
+
+        window.BookFinished -= OnBookFinished;
+        if (closedHandler is not null)
+        {
+            window.Closed -= closedHandler;
+        }
+    }
+
+    private void OnBookFinished(object? sender, BookRecord book)
+    {
+        RecordBondSafe(CompanionBondKind.BookFinished);
+        _overlayWindow?.TriggerCharacterCelebration($"Selamat menamatkan \"{book.Title}\"!");
+    }
+
+    private void OpenFriendsWindow()
+    {
+        if (_toolWindowManager is null || _socialRepository is null || _socialSyncService is null)
+        {
+            return;
+        }
+
+        FriendsWindow window = _toolWindowManager.ShowOrActivate(
+            "friends",
+            () => new FriendsWindow(
+                _socialRepository,
+                _socialSyncService,
+                BuildLocalRoomSnapshot,
+                () => _activeCharacterId));
+        AttachFriendsWindowEvents(window);
+    }
+
+    private void AttachFriendsWindowEvents(FriendsWindow window)
+    {
+        if (ReferenceEquals(_openFriendsWindow, window))
+        {
+            return;
+        }
+
+        DetachFriendsWindowEvents();
+        _openFriendsWindow = window;
+        _openFriendsClosedHandler = (_, _) => DetachFriendsWindowEvents();
+        window.VisitFriendRoomRequested += OnVisitFriendRoomRequested;
+        window.VisitReceived += OnIncomingFriendVisit;
+        window.SocialSettingsChanged += OnSocialSettingsChanged;
+        window.Closed += _openFriendsClosedHandler;
+    }
+
+    private void DetachFriendsWindowEvents()
+    {
+        if (_openFriendsWindow is null)
+        {
+            return;
+        }
+
+        FriendsWindow window = _openFriendsWindow;
+        EventHandler? closedHandler = _openFriendsClosedHandler;
+        _openFriendsWindow = null;
+        _openFriendsClosedHandler = null;
+
+        window.VisitFriendRoomRequested -= OnVisitFriendRoomRequested;
+        window.VisitReceived -= OnIncomingFriendVisit;
+        window.SocialSettingsChanged -= OnSocialSettingsChanged;
+        if (closedHandler is not null)
+        {
+            window.Closed -= closedHandler;
+        }
+    }
+
+    private void OnSocialSettingsChanged(SocialSettings settings) =>
+        UpdateSocialPollingState();
+
+    private void OnVisitFriendRoomRequested(RoomSnapshot snapshot)
+    {
+        string? subtitle = PlayCueAndGetSubtitle(VoiceCueKind.FriendVisitOut);
+        string note = !string.IsNullOrWhiteSpace(subtitle)
+            ? subtitle
+            : $"Mengintip ruangan {snapshot.OwnerName}~";
+        ShowGuestVisitorTemporarily(snapshot.OwnerName, note);
+    }
+
+    private void OnIncomingFriendVisit(FriendVisitNotice notice)
+    {
+        if (!_seenVisitIds.Add(notice.VisitId))
+        {
+            return;
+        }
+
+        PlayCueAndGetSubtitle(VoiceCueKind.FriendVisitIn);
+        ShowGuestVisitorTemporarily(notice.FromHandle, notice.Note);
+    }
+
+    private void ShowGuestVisitorTemporarily(string guestName, string? note)
+    {
+        _overlayWindow?.SetActiveGuestVisitor(guestName, note);
+        StopGuestClearTimer();
+        _guestClearTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = GuestVisitorDisplayDuration
+        };
+        _guestClearTimer.Tick += OnGuestClearTimerTick;
+        _guestClearTimer.Start();
+    }
+
+    private void StopGuestClearTimer()
+    {
+        if (_guestClearTimer is not null)
+        {
+            _guestClearTimer.Stop();
+            _guestClearTimer.Tick -= OnGuestClearTimerTick;
+            _guestClearTimer = null;
+        }
+    }
+
+    private void OnGuestClearTimerTick(object? sender, EventArgs e)
+    {
+        StopGuestClearTimer();
+        _overlayWindow?.SetActiveGuestVisitor(null);
+    }
+
+    private RoomSnapshot BuildLocalRoomSnapshot()
+    {
+        RoomId room = _engine?.ActiveViewedRoom ?? RoomId.Living;
+        SocialSettings social = _socialRepository?.LoadSettings() ?? new SocialSettings(false, string.Empty, string.Empty, string.Empty, false);
+        IReadOnlyList<PlacedItem> placed = _decorRepository?.ListPlacedItems(room) ?? [];
+        var socialItems = placed
+            .Select(p => new SocialPlacedItem(p.ItemId, p.SlotId, p.Layer, p.PosX, p.PosY, p.ZIndex))
+            .ToArray();
+
+        string ownerName = string.IsNullOrWhiteSpace(social.Handle) ? "Penghuni" : social.Handle;
+        string? activity = social.HideLiveActivity ? null : (_engine?.CharacterState.ToString() ?? nameof(CharacterFsmState.Idle));
+
+        return new RoomSnapshot(
+            ownerName: ownerName,
+            characterId: _activeCharacterId,
+            characterDisplayName: _aiSettings.CharacterDisplayName,
+            roomId: room,
+            placedItems: socialItems,
+            activityState: activity,
+            schemaVersion: 1,
+            updatedAt: _clock?.Now.ToUniversalTime() ?? DateTimeOffset.UtcNow);
+    }
+
+    private void UpdateSocialPollingState()
+    {
+        if (_socialPollTimer is null)
+        {
+            return;
+        }
+
+        bool enabled = _socialRepository?.LoadSettings().OnlineEnabled == true;
+        bool overlayVisible = _overlayWindow is { IsHidden: false };
+
+        if (enabled && overlayVisible)
+        {
+            if (!_socialPollTimer.IsEnabled)
+            {
+                _socialPollTimer.Start();
+            }
+        }
+        else if (_socialPollTimer.IsEnabled)
+        {
+            _socialPollTimer.Stop();
+        }
+    }
+
+    private async void OnSocialPollTimerTick(object? sender, EventArgs e)
+    {
+        if (_isSocialPolling || _cleanedUp || _overlayWindow is null || _overlayWindow.IsHidden)
+        {
+            return;
+        }
+
+        if (_socialSyncService is null || _socialRepository is null || !_socialRepository.LoadSettings().OnlineEnabled)
+        {
+            return;
+        }
+
+        _isSocialPolling = true;
+        try
+        {
+            SocialResult<IReadOnlyList<FriendVisitNotice>> result = await _socialSyncService.PollIncomingVisitsAsync();
+            if (!result.IsSuccess || result.Value is null)
+            {
+                return;
+            }
+
+            foreach (FriendVisitNotice notice in result.Value)
+            {
+                OnIncomingFriendVisit(notice);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Social poll failed: {ex.Message}");
+        }
+        finally
+        {
+            _isSocialPolling = false;
+        }
+    }
 
     private void OnToggleVisibilityRequested(object? sender, EventArgs e) =>
         _overlayWindow?.ToggleHiddenState();
@@ -1140,6 +1681,9 @@ public partial class App : WpfApplication
         _openSettingsWindow?.UpdateScaleDisplay(scale);
     }
 
-    private void OnWindowHiddenStateChanged(object? sender, bool isHidden) =>
+    private void OnWindowHiddenStateChanged(object? sender, bool isHidden)
+    {
         _trayController?.UpdateHiddenState(isHidden);
+        UpdateSocialPollingState();
+    }
 }
